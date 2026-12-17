@@ -1,0 +1,97 @@
+name: Scrub scan
+
+# Reusable scan gate for public repositories:
+# runs scripts/scrub-scan.sh against the caller repository using its .gitleaks.toml
+# if present, or the shared scripts/public-safe.gitleaks.toml otherwise.
+#
+# Caller example:
+#   jobs:
+#     scrub-scan:
+#       uses: deanjstone/agent-guardrails/.github/workflows/scrub-scan.yml@main
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Optional path to a gitleaks config file in the caller repository
+        required: false
+        type: string
+        default: ''
+      mode:
+        description: Scan mode ('head' for git archive HEAD, or 'tree' for tracked/unignored files)
+        required: false
+        type: string
+        default: head
+
+permissions:
+  contents: read
+
+jobs:
+  scrub-scan:
+    name: Scrub scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve reusable workflow source
+        id: workflow-source
+        env:
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          repo="${WORKFLOW_REF%%/.github/*}"
+          ref="${WORKFLOW_REF##*@}"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout scrub-scan tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.workflow-source.outputs.repo }}
+          ref: ${{ steps.workflow-source.outputs.ref }}
+          path: .scrub-gate-tools
+          sparse-checkout: |
+            scripts/scrub-scan.sh
+            scripts/public-safe.gitleaks.toml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage scrub-scan tools outside workspace
+        run: |
+          rm -rf "$RUNNER_TEMP/scrub-gate"
+          mv .scrub-gate-tools "$RUNNER_TEMP/scrub-gate"
+
+      - name: Install pinned gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --fail --silent --show-error --location --retry 4 --retry-delay 5 \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Run scrub-scan
+        env:
+          SCAN_CONFIG: ${{ inputs.config }}
+          SCAN_MODE: ${{ inputs.mode }}
+        run: |
+          args=(--repo "$GITHUB_WORKSPACE")
+          case "$SCAN_MODE" in
+            head) args=(--head "${args[@]}") ;;
+            tree) ;;
+            *)
+              echo "scrub-scan workflow: unsupported mode '$SCAN_MODE' (expected 'head' or 'tree')" >&2
+              exit 2
+              ;;
+          esac
+          if [ -n "$SCAN_CONFIG" ]; then
+            args+=(--config "$GITHUB_WORKSPACE/$SCAN_CONFIG")
+          fi
+          bash "$RUNNER_TEMP/scrub-gate/scripts/scrub-scan.sh" "${args[@]}"

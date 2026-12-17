@@ -1,0 +1,32 @@
+name: Anti-slop upstream watch
+
+# Files an issue when dmmulroy/anti-slop's main moves past the SHA tools/anti-slop/manifest.json
+# pins. Weekly (Monday 08:00 AEDT) and by hand; never on a push or a pull
+# request. It reads upstream through `gh api` (GET) and writes one thing, an issue in this repo,
+# and only when none exists for that upstream SHA. tests/anti_slop_watch.bats covers the logic
+# and this wiring.
+on:
+  schedule:
+    - cron: "0 21 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  anti-slop-upstream-watch:
+    name: Anti-slop upstream watch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare upstream main with the pinned SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/anti-slop-upstream-watch.sh

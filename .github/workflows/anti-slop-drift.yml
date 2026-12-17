@@ -1,0 +1,47 @@
+name: Anti-slop drift
+
+# Reads the anti-slop copy of each consuming repo and fails on any difference from the
+# canonical copy in tools/anti-slop. A separate workflow from Light
+# checks because it holds a cross-repo read token, and a workflow a pull request starts may
+# read no secret. It starts on a push to main, daily and by hand,
+# never on a pull request; tests/anti_slop.bats covers the logic against fixture repos.
+#
+# The default token reads only public repos. The ANTI_SLOP_READ_TOKEN secret (a read-only
+# token with Contents: read on the consuming repos) lets it read the private ones. Without
+# it the private repos are reported unreadable and not counted, and real drift in a readable
+# repo still fails. The repos to check come from the ANTI_SLOP_CONSUMERS repository variable
+# (owner/repo, one per line); the manifest lists none.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  anti-slop-drift:
+    name: Anti-slop drift
+    # GitHub-hosted: ubuntu-latest carries gh and jq.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the anti-slop copies of the consuming repos
+        env:
+          GH_TOKEN: ${{ secrets.ANTI_SLOP_READ_TOKEN || github.token }}
+          READ_TOKEN_SET: ${{ secrets.ANTI_SLOP_READ_TOKEN != '' }}
+          ANTI_SLOP_CONSUMERS: ${{ vars.ANTI_SLOP_CONSUMERS }}
+        run: |
+          flags=()
+          if [ "$READ_TOKEN_SET" != true ]; then
+            flags+=(--allow-unreadable)
+          fi
+          bash scripts/anti-slop-check.sh "${flags[@]}"

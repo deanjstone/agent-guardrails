@@ -1,0 +1,218 @@
+#!/usr/bin/env bats
+# The shared scrub rules (scripts/public-safe.gitleaks.toml) hold the allowlists for the false
+# positives that dominated the scan of 26 repos: a
+# checksum or a lock-file hash is not a Cloudflare id, a systemd instance name is not an email,
+# a test-fixture UUID is not a D1 id. Each class below is a line the rules allow; each real class
+# is a value they still hit. The rules are run directly (gitleaks --config the shared file), as
+# scripts/repo-readiness.sh point 5 runs them on a repo with no config of its own.
+# Every value is built at run time so this file holds no private-looking value itself.
+
+load test_helper.bash
+
+setup() {
+  REPO_ROOT="$(repo_root)"
+  command -v gitleaks > /dev/null || skip "gitleaks is not installed"
+  command -v jq > /dev/null || skip "jq is not installed"
+  PLANT="$(mktemp -d)"
+  REPORT="$(mktemp)"
+}
+
+teardown() {
+  [ -z "${PLANT:-}" ] || rm -rf "$PLANT"
+  [ -z "${REPORT:-}" ] || rm -f "$REPORT"
+}
+
+# put <path> <text>: write one file under the planted tree.
+put() {
+  mkdir -p "$(dirname "$PLANT/$1")"
+  printf '%s\n' "$2" > "$PLANT/$1"
+}
+
+# rules: the rule ids the shared rules report on the planted tree, one per line.
+rules() {
+  gitleaks dir "$PLANT" --config "$REPO_ROOT/scripts/public-safe.gitleaks.toml" --redact=100 --no-banner \
+    --log-level error --report-format json --report-path "$REPORT" --exit-code 0 > /dev/null 2>&1
+  jq -r '.[].RuleID' "$REPORT" | sort -u
+}
+
+hex() { local out="" i; for ((i = 0; i < $1; i++)); do out+="$(printf '%x' $(((i * 7 + 3) % 16)))"; done; printf '%s' "$out"; }
+uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(hex 12)"; }
+
+# ---- false positives: the line is allowed ---------------------------------------------------
+
+@test "a content hash in a .lock file is not an id" {
+  put scripts/ci/release-scripts.lock "shellcheck.sh $(hex 64)"
+  put scripts/heavy-lock.lock "heavy-lock.sh $(hex 64)"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a content hash in a generated stamp or drift-canary baseline JSON is not an id" {
+  put stamps/registry-output.json "{\"input\": {\"hash\": \"$(hex 64)\", \"files\": {\"registry.json\": \"$(hex 64)\"}}}"
+  put scripts/drift-canary/upstream-baseline.json "{\"items\": {\"item\": \"$(hex 64)\"}}"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a SHA-256 pin on a line that names SHA256 or sha256 is not an id" {
+  put scripts/install.sh "TOOL_SHA256=$(hex 64)"
+  put fonts.json "{\"file\": \"a.woff2\", \"sha256\": \"$(hex 64)\"}"
+  put install-ds-fonts.sh "echo \"$(hex 64)  font.woff2\" | sha256sum -c -  # sha256 of the font"
+  put r/font-aspekta.json "{\"sha-256\": \"$(hex 32)\"}"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a UUID in a test fixture, a mock or an API example is not an id" {
+  put src/__tests__/user.test.ts "const id = '$(uuid)'"
+  put mocks/handlers.ts "{ id: \"$(uuid)\", name: 'x' }"
+  put docs/api.md "GET /items/$(uuid)"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a systemd unit instance name is not an email" {
+  put units.md "$(printf 'loop-wake@host.%s\n' timer service socket path mount target slice scope)"
+  put install.sh "systemctl --user enable foo@bar.baz.timer"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "the git@github.com clone URL is not an email" {
+  put README.md "git clone git@github.com:owner/repo.git"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "an upstream font AUTHORS file is not an email list" {
+  local at="@" dot="."
+  put fonts/AUTHORS.txt "Some Author <someone${at}foundry${dot}org>"
+  put fonts/AUTHORS "Other Author <other${at}foundry${dot}org>"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "numbers in SVG path data are not a LAN address" {
+  put icons.tsx '<path d="M12 .5C5 10.1.2.3c-3 192.168.1.1 7 172.16.3.4l10.20.30.40z" />'
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+# ---- real values: the rules still hit them ---------------------------------------------------
+
+@test "a tailnet host is still a finding" {
+  local dot="."
+  put app.ts "const host = 'box${dot}tail1a2b3${dot}ts${dot}net'"
+  [ "$(rules)" = "tailnet-hostname" ]
+}
+
+@test "a D1 id under database_id, in JSON or TOML, is still a finding" {
+  put wrangler.jsonc "{ \"d1_databases\": [{ \"database_id\": \"$(uuid)\" }] }"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/wrangler.jsonc"
+  put wrangler.toml "database_id = \"$(uuid)\""
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "an Access audience or account id under its key name is still a finding" {
+  put access.jsonc "{ \"aud\": \"$(hex 64)\", \"account_id\": \"$(hex 32)\" }"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/access.jsonc"
+  put policy.sh "AUD=$(hex 32)"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "a 32-character id with no checksum on the line is still a finding outside a lock file" {
+  put notes.md "zone $(hex 32)"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the lock-file allowance is for ids only: an email in a .lock file is still a finding" {
+  local at="@" dot="."
+  put thing.lock "owner${at}mail${dot}invalid-tld-example${dot}org"
+  [ "$(rules)" = "personal-email" ]
+}
+
+@test "a 32 or 64 hex id in another JSON file is still a finding" {
+  put config.json "{\"account_id\": \"$(hex 32)\"}"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/config.json"
+  put scripts/drift-canary/other.json "{\"aud\": \"$(hex 64)\"}"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/scripts/drift-canary/other.json"
+  put not-stamps/registry-output.json "{\"hash\": \"$(hex 64)\"}"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the stamp and baseline JSON allowance is for ids only: an email there is still a finding" {
+  local at="@" dot="."
+  put stamps/registry-output.json "{\"contact\": \"owner${at}mail${dot}invalid-tld-example${dot}org\"}"
+  [ "$(rules)" = "personal-email" ]
+  rm -f "$PLANT/stamps/registry-output.json"
+  put scripts/drift-canary/upstream-baseline.json "{\"contact\": \"owner${at}mail${dot}invalid-tld-example${dot}org\"}"
+  [ "$(rules)" = "personal-email" ]
+}
+
+@test "an owner email is still a finding, beside a clone URL or in an AUTHORS-like file name" {
+  local at="@" dot="."
+  put README.md "git clone git@github.com:o/r.git then write to owner${at}mail${dot}invalid-tld-example${dot}org"
+  [ "$(rules)" = "personal-email" ]
+  rm -f "$PLANT/README.md"
+  put docs/CONTRIBUTORS.md "owner${at}mail${dot}invalid-tld-example${dot}org"
+  [ "$(rules)" = "personal-email" ]
+}
+
+@test "an email whose host merely contains a unit suffix is still a finding" {
+  local at="@" dot="."
+  put a.md "owner${at}box${dot}timer${dot}example${dot}org"
+  [ "$(rules)" = "personal-email" ]
+}
+
+@test "a LAN address outside SVG path data is still a finding" {
+  local dot="."
+  put app.ts "const ip = '192${dot}168${dot}7${dot}9'"
+  [ "$(rules)" = "lan-ip" ]
+}
+
+# ---- the one approved T3 thread id (owner decision, 15 Dec 2026) -----------------------
+
+# approved_thread_id: the 64-hex value the shared file allowlists under mcp:launch:. It is read
+# from the file, so this test holds no copy of it.
+approved_thread_id() {
+  grep -oE 'mcp:launch:[0-9a-f]{64}' "$REPO_ROOT/scripts/public-safe.gitleaks.toml" | head -n 1 | sed 's/^mcp:launch://'
+}
+
+@test "the one approved mcp:launch thread id is not a finding" {
+  local value
+  value="$(approved_thread_id)"
+  [ -n "$value" ] || { echo "no approved mcp:launch value in the shared file"; return 1; }
+  put ticket.md "the worker thread mcp:launch:$value is settled"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "another 64-hex id under mcp:launch: is still a finding" {
+  local value other
+  value="$(approved_thread_id)"
+  other="$(printf '%064d' 0)"
+  [ "$other" != "$value" ] || { echo "test value collides with the approved one"; return 1; }
+  put ticket.md "the worker thread mcp:launch:$other is settled"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the approved value outside the mcp:launch prefix is still a finding" {
+  local value
+  value="$(approved_thread_id)"
+  [ -n "$value" ] || { echo "no approved mcp:launch value in the shared file"; return 1; }
+  put notes.md "zone $value"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+# ---- a config that extends the shared file keeps its allowlists ----------------------------------
+
+@test "a repo config that extends the shared rules inherits every allowlist, and still hits a real value" {
+  local at="@" dot="."
+  mkdir -p "$PLANT/scripts"
+  cp "$REPO_ROOT/scripts/public-safe.gitleaks.toml" "$PLANT/scripts/"
+  printf '[extend]\npath = "scripts/public-safe.gitleaks.toml"\n' > "$PLANT/.gitleaks.toml"
+  mkdir -p "$PLANT/tree"
+  printf '%s\n' "loop-wake@host.timer git@github.com:o/r.git TOOL_SHA256=$(hex 64) ${at}" > "$PLANT/tree/ok.sh"
+  run env -C "$PLANT" gitleaks dir tree --config .gitleaks.toml --redact=100 --no-banner --log-level error \
+    --report-format json --report-path "$REPORT" --exit-code 0
+  [ "$(jq length "$REPORT")" -eq 0 ] || { jq -r '.[].RuleID' "$REPORT"; return 1; }
+  printf '%s\n' "owner${at}mail${dot}invalid-tld-example${dot}org" > "$PLANT/tree/bad.sh"
+  run env -C "$PLANT" gitleaks dir tree --config .gitleaks.toml --redact=100 --no-banner --log-level error \
+    --report-format json --report-path "$REPORT" --exit-code 0
+  [ "$(jq -r '.[].RuleID' "$REPORT")" = "personal-email" ]
+}

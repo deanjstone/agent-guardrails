@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The deploy gate</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: var(--background, #f5f7f8);
+      --ink: var(--foreground, #241523);
+      --soft: var(--muted-foreground, #6f6873);
+      --teal: var(--primary, #0a6f75);
+      --rule: var(--border, #cdd4dc);
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --paper: var(--background, #14181c);
+        --ink: var(--foreground, #e8eaed);
+        --soft: var(--muted-foreground, #9aa3ad);
+        --teal: var(--primary, #4fc3c8);
+        --rule: var(--border, #2c343c);
+      }
+    }
+    :root[data-theme="dark"] {
+      --paper: var(--background, #14181c);
+      --ink: var(--foreground, #e8eaed);
+      --soft: var(--muted-foreground, #9aa3ad);
+      --teal: var(--primary, #4fc3c8);
+      --rule: var(--border, #2c343c);
+    }
+    body { font-family: var(--sans); background: var(--paper); color: var(--ink); padding: 16px; }
+    .frame { max-width: 360px; }
+    .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--soft); margin-bottom: 4px; }
+    h1 { font-size: 20px; font-weight: 600; line-height: 1.2; margin-bottom: 8px; }
+    .lede { font-size: 13px; line-height: 1.45; color: var(--soft); margin-bottom: 12px; }
+    .scroll { overflow-x: auto; }
+    svg { width: 100%; min-width: 320px; display: block; }
+    .src { font-size: 11px; line-height: 1.5; color: var(--soft); margin-top: 12px; }
+    .src a { color: var(--teal); }
+    .src code { font-family: var(--mono); font-size: 10px; }
+    .divider { stroke: var(--rule); stroke-width: 1; }
+    .lane { fill: var(--soft); font-family: var(--mono); font-size: 9px; letter-spacing: .12em; }
+    .flow { fill: none; stroke: var(--soft); stroke-width: 1.2; }
+    .dashed { stroke-dasharray: 5,4; }
+    .gate { fill: none; stroke: var(--teal); stroke-width: 1.6; }
+    .mask { fill: var(--paper); }
+    .tag { fill: var(--soft); font-family: var(--mono); font-size: 9px; letter-spacing: .08em; }
+    .tag.teal { fill: var(--teal); }
+    .node { fill: var(--paper); stroke: var(--ink); stroke-width: 1; }
+    .node.focal { fill: color-mix(in srgb, var(--teal) 14%, var(--paper)); stroke: var(--teal); stroke-width: 1.6; }
+    .node.ext { stroke-dasharray: 4,3; }
+    .step:target .node { stroke: var(--teal); stroke-width: 2.6; fill: color-mix(in srgb, var(--teal) 22%, var(--paper)); }
+    .name { fill: var(--ink); font-family: var(--sans); font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .sub { fill: var(--soft); font-family: var(--mono); font-size: 9px; text-anchor: middle; }
+    .note { fill: var(--soft); font-family: var(--sans); font-size: 11px; font-style: italic; }
+    .key { fill: var(--soft); font-family: var(--sans); font-size: 10px; }
+    .head-soft { fill: var(--soft); }
+    .head-teal { fill: var(--teal); }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Decision</p>
+    <h1>The deploy gate</h1>
+    <p class="lede">What happens to a tool call that might change production.</p>
+    <div class="scroll">
+    <svg viewBox="0 0 360 590" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="gate-title gate-desc">
+      <title id="gate-title">The deploy gate</title>
+      <desc id="gate-desc">Every Bash, edit, write and MCP tool call goes to a PreToolUse hook, which is a read-only installed copy of deploy-gate. It parses what would run, then decides whether the call is a deploy path. A non-deploy call proceeds. A deploy asks the owner at a prompt in default mode and is denied in every other mode. t3 auth is always denied.</desc>
+      <defs>
+        <marker id="gate-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="head-soft" points="0 0, 8 3, 0 6"/></marker>
+        <marker id="gate-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="head-teal" points="0 0, 8 3, 0 6"/></marker>
+      </defs>
+      <path class="flow" d="M 180,72 L 180,96" marker-end="url(#gate-arrow)"/>
+      <path class="flow" d="M 180,144 L 180,168" marker-end="url(#gate-arrow)"/>
+      <path class="flow" d="M 180,216 L 180,240" marker-end="url(#gate-arrow)"/>
+      <path class="flow" d="M 84,288 L 84,312" marker-end="url(#gate-arrow)"/>
+      <path class="flow" d="M 276,288 L 276,312" marker-end="url(#gate-arrow)"/>
+      <path class="flow" d="M 276,360 L 276,384" marker-end="url(#gate-arrow)"/>
+      <path class="flow" d="M 230,360 L 230,366 Q 230,372 222,372 L 92,372 Q 84,372 84,378 L 84,384" marker-end="url(#gate-arrow)"/>
+      <rect class="mask" x="88" y="294" width="18.8" height="12" rx="2"/>
+      <text class="tag" x="92" y="303" text-anchor="start">NO</text>
+      <rect class="mask" x="280" y="294" width="24.2" height="12" rx="2"/>
+      <text class="tag" x="284" y="303" text-anchor="start">YES</text>
+      <rect class="mask" x="280" y="366" width="45.8" height="12" rx="2"/>
+      <text class="tag" x="284" y="375" text-anchor="start">DEFAULT</text>
+      <rect class="mask" x="139.5" y="366" width="35" height="12" rx="2"/>
+      <text class="tag" x="157" y="375" text-anchor="middle">OTHER</text>
+      <g id="step-gate-call" class="step">
+      <rect class="node" x="8" y="24" width="344" height="48" rx="6"/>
+      <text class="name" x="180" y="45">Tool call</text>
+      <text class="sub" x="180" y="60">PreToolUse: Bash, Edit, Write, MCP</text>
+      </g>
+      <g id="step-gate-copy" class="step">
+      <rect class="node" x="8" y="96" width="344" height="48" rx="6"/>
+      <text class="name" x="180" y="117">Installed gate copy</text>
+      <text class="sub" x="180" y="132">read-only, outside every checkout</text>
+      </g>
+      <g id="step-gate-parse" class="step">
+      <rect class="node" x="8" y="168" width="344" height="48" rx="6"/>
+      <text class="name" x="180" y="189">Parse what would run</text>
+      <text class="sub" x="180" y="204">data stays data; shells, ssh, eval, $( ) are checked</text>
+      </g>
+      <g id="step-gate-match" class="step">
+      <rect class="node focal" x="8" y="240" width="344" height="48" rx="6"/>
+      <text class="name" x="180" y="261">Is it a deploy path?</text>
+      <text class="sub" x="180" y="276">deploy push, promote, deploy.sh, wrangler, supabase</text>
+      </g>
+      <g id="step-gate-pass" class="step">
+      <rect class="node" x="8" y="312" width="152" height="48" rx="6"/>
+      <text class="name" x="84" y="333">Not a deploy</text>
+      <text class="sub" x="84" y="348">no output, call proceeds</text>
+      </g>
+      <g id="step-gate-mode" class="step">
+      <rect class="node" x="200" y="312" width="152" height="48" rx="6"/>
+      <text class="name" x="276" y="333">Permission mode?</text>
+      <text class="sub" x="276" y="348">default, or any other</text>
+      </g>
+      <g id="step-gate-deny" class="step">
+      <rect class="node" x="8" y="384" width="152" height="48" rx="6"/>
+      <text class="name" x="84" y="405">Deny</text>
+      <text class="sub" x="84" y="420">every other mode, t3 auth</text>
+      </g>
+      <g id="step-gate-ask" class="step">
+      <rect class="node focal" x="200" y="384" width="152" height="48" rx="6"/>
+      <text class="name" x="276" y="405">Ask the owner</text>
+      <text class="sub" x="276" y="420">exact command shown</text>
+      </g>
+      <text class="note" x="8" y="474">T3 full-access runs as bypass mode and would auto-approve an</text>
+      <text class="note" x="8" y="488">ask, so it is denied.</text>
+      <text class="note" x="8" y="502">The gate guards its own installer and the settings.json that</text>
+      <text class="note" x="8" y="516">registers it.</text>
+      <text class="note" x="8" y="530">Threat model: accidental and unattended deploys, not a</text>
+      <text class="note" x="8" y="544">forged approval.</text>
+      <rect class="node" x="8" y="572" width="14" height="10" rx="2"/>
+      <text class="key" x="28" y="581">Step</text>
+      <rect class="node focal" x="65.6" y="572" width="14" height="10" rx="2"/>
+      <text class="key" x="85.6" y="581">Decision</text>
+      <line class="flow" x1="144.8" y1="577" x2="168.8" y2="577" marker-end="url(#gate-arrow)"/>
+      <text class="key" x="174.8" y="581">Flow</text>
+    </svg>
+    </div>
+    <p class="src">Sources: <code>hooks/deploy-gate.py</code> (module docstring), <code>scripts/install-deploy-gate.sh</code>, <code>docs/instructions/deploys.md</code>. The deploy paths are the docstring list: a push to the deploy ref, promote.sh, deploy.sh (not verify), a deploy workflow dispatch, wrangler, supabase, and production-writing MCP tools and SQL. Not drawn: the heredoc and substitution parsing rules.</p>
+  </div>
+</body>
+</html>

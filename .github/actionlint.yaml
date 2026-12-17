@@ -1,0 +1,4 @@
+# actionlint settings for the workflow tests. Every job here runs on a GitHub-hosted runner, so no
+# custom runner label is declared.
+self-hosted-runner:
+  labels: []

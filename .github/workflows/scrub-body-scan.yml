@@ -1,0 +1,128 @@
+name: Scrub body scan
+
+# Reusable post-time backstop for public repositories:
+# scans issue, PR and comment bodies via scripts/scrub-body-scan.sh (reading
+# $GITHUB_EVENT_PATH directly as a file, never interpolating body text into a shell
+# command), hides matching comments or flags matching issues/PRs, and alerts the owner.
+# Acts after posting: a backstop, not a gate.
+#
+# Caller example:
+#   on:
+#     issues:
+#       types: [opened, edited]
+#     issue_comment:
+#       types: [created, edited]
+#     pull_request:
+#       types: [opened, edited]
+#     pull_request_review_comment:
+#       types: [created, edited]
+#   permissions:
+#     contents: read
+#     issues: write
+#     pull-requests: write
+#   jobs:
+#     scrub-body-scan:
+#       uses: deanjstone/agent-guardrails/.github/workflows/scrub-body-scan.yml@main
+#       with:
+#         alert_user: octocat
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Optional path to a gitleaks config file in the caller repository default branch
+        required: false
+        type: string
+        default: ''
+      alert_user:
+        description: Optional GitHub login to mention in sanitized alert comments
+        required: false
+        type: string
+        default: ''
+      flag_label:
+        description: Label applied to matching issues or pull requests
+        required: false
+        type: string
+        default: scrub-alert
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  scrub-body-scan:
+    name: Scrub body scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve reusable workflow source
+        id: workflow-source
+        env:
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          repo="${WORKFLOW_REF%%/.github/*}"
+          ref="${WORKFLOW_REF##*@}"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout scrub-body-scan tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.workflow-source.outputs.repo }}
+          ref: ${{ steps.workflow-source.outputs.ref }}
+          path: .scrub-gate-tools
+          sparse-checkout: |
+            scripts/scrub-scan.sh
+            scripts/scrub-body-scan.sh
+            scripts/public-safe.gitleaks.toml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage scrub-body-scan tools outside workspace
+        run: |
+          rm -rf "$RUNNER_TEMP/scrub-gate"
+          mv .scrub-gate-tools "$RUNNER_TEMP/scrub-gate"
+
+      - name: Checkout caller default branch for custom config
+        if: ${{ inputs.config != '' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pinned gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --fail --silent --show-error --location --retry 4 --retry-delay 5 \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Run scrub-body-scan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAN_CONFIG: ${{ inputs.config }}
+          ALERT_USER: ${{ inputs.alert_user }}
+          FLAG_LABEL: ${{ inputs.flag_label }}
+        run: |
+          args=(
+            --event-name "$GITHUB_EVENT_NAME"
+            --event-path "$GITHUB_EVENT_PATH"
+            --repo "$GITHUB_REPOSITORY"
+          )
+          if [ -n "$SCAN_CONFIG" ]; then
+            args+=(--config "$GITHUB_WORKSPACE/$SCAN_CONFIG")
+          fi
+          if [ -n "$ALERT_USER" ]; then
+            args+=(--alert-user "$ALERT_USER")
+          fi
+          if [ -n "$FLAG_LABEL" ]; then
+            args+=(--flag-label "$FLAG_LABEL")
+          fi
+          bash "$RUNNER_TEMP/scrub-gate/scripts/scrub-body-scan.sh" "${args[@]}"

@@ -1,0 +1,33 @@
+{
+  "upstream": {
+    "repo": "dmmulroy/anti-slop",
+    "sha": "63dbb09f73438e550a6991dc6d778f979ffbf183",
+    "plugin_version": "0.1.2"
+  },
+  "target_dir": "tools/oxlint/anti-slop",
+  "files": [
+    "LICENSE",
+    "index.ts",
+    "rules/no-chained-type-assertions.ts",
+    "rules/no-conditional-empty-object-spread.ts",
+    "rules/no-module-mocking.ts",
+    "rules/no-object-parameters.ts",
+    "rules/no-reduce-accumulator-copy.ts",
+    "rules/no-reflect-apply.ts",
+    "rules/no-reflect-get.ts",
+    "rules/no-unknown-type-aliases.ts",
+    "rules/no-widen-then-assert.ts",
+    "shared/array-method.ts",
+    "shared/function-parameters.ts",
+    "shared/lexical-type-parameters.ts",
+    "shared/reflect-method.ts",
+    "shared/scope.ts",
+    "shared/type-alias-resolution.ts"
+  ],
+  "local_files": [
+    "UPSTREAM.md",
+    "package.json"
+  ],
+  "tree_sha256": "13f041c8ea8609c946cad5d184ed6d8e99f08c7b144a36b4df4474881bf54ea2",
+  "consumers": []
+}
