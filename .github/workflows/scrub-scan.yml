@@ -40,12 +40,11 @@ jobs:
       - name: Resolve reusable workflow source
         id: workflow-source
         env:
-          WORKFLOW_REF: ${{ github.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
-          repo="${WORKFLOW_REF%%/.github/*}"
-          ref="${WORKFLOW_REF##*@}"
-          echo "repo=$repo" >> "$GITHUB_OUTPUT"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "repo=$WORKFLOW_REPOSITORY" >> "$GITHUB_OUTPUT"
+          echo "ref=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Checkout scrub-scan tools
         uses: actions/checkout@v4
