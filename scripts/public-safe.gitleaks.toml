@@ -51,6 +51,10 @@ description = "A Tailscale MagicDNS hostname"
 regex = '''[a-z0-9-]+\.ts\.net\b'''
 keywords = ["ts.net"]
 
+[[rules.allowlists]]
+description = "The invented tailnet name the frontend cut uses in place of its real one (private#88). It matches no real tailnet; this exact value only"
+regexes = ['''^invented-tailnet\.ts\.net$''']
+
 [[rules]]
 id = "tailnet-ip"
 description = "A Tailscale CGNAT address (100.64.0.0/10)"
@@ -93,6 +97,12 @@ regexes = ['''^(?:owner|team|evil|example)\.cloudflareaccess\.com$''']
 id = "cloudflare-id"
 description = "A 32 or 64 character hex id (account, zone, Access audience, policy group), or a UUID under a Cloudflare key name (D1 database id, Access user id); a bare UUID is a fixture id, not a finding"
 regex = '''\b[0-9a-f]{64}\b|\b[0-9a-f]{32}\b|(?i:\b(?:database[_-]?id|d1[_-]?(?:database[_-]?)?id|account[_-]?id|zone[_-]?id|tunnel[_-]?id|access[_-]?(?:user[_-]?)?id|policy[_-]?id|aud|audience)\b)[^A-Za-z0-9\n]{1,8}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b'''
+
+[[rules.allowlists]]
+description = "A 64-hex SHA-256 value in the frontend cut's patch (cuts/frontend/edits.patch in deanjstone/private, private#88): a checksum from a stamp or a lock, not a key. That file and that length only; 32-hex ids and UUIDs stay flagged"
+condition = "AND"
+paths = ['''(?:^|/)cuts/frontend/edits\.patch$''']
+regexes = ['''^[0-9a-f]{64}$''']
 
 [[rules.allowlists]]
 description = "A content hash in a lock file (scripts/ci/release-scripts.lock, scripts/heavy-lock.lock, a package manager's lock): a checksum, not a Cloudflare id"
