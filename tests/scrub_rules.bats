@@ -90,6 +90,17 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
   [ -z "$(rules)" ] || { rules; return 1; }
 }
 
+@test "a 64-hex digest in the frontend cut's patch is not an id" {
+  put cuts/frontend/edits.patch "+sha256 $(hex 64)"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "the invented tailnet name is not a finding" {
+  local dot="."
+  put app.ts "const host = 'invented-tailnet${dot}ts${dot}net'"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
 # ---- real values: the rules still hit them ---------------------------------------------------
 
 @test "a tailnet host is still a finding" {
@@ -117,6 +128,20 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
 @test "a 32-character id with no checksum on the line is still a finding outside a lock file" {
   put notes.md "zone $(hex 32)"
   [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the frontend patch allowance is one length and one path: a 64-hex value elsewhere, or a 32-hex value in the patch, is still a finding" {
+  put docs/notes.md "zone $(hex 64)"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/docs/notes.md"
+  put cuts/frontend/edits.patch "zone $(hex 32)"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "a tailnet name other than the invented one is still a finding" {
+  local dot="."
+  put app.ts "const host = 'invented-other${dot}ts${dot}net'"
+  [ "$(rules)" = "tailnet-hostname" ]
 }
 
 @test "the lock-file allowance is for ids only: an email in a .lock file is still a finding" {
