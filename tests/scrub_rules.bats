@@ -95,6 +95,11 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
   [ -z "$(rules)" ] || { rules; return 1; }
 }
 
+@test "a 64-hex content hash in skills-lock.json is not an id" {
+  put skills-lock.json "{\"skills\": {\"ui\": {\"computedHash\": \"$(hex 64)\"}}}"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
 @test "the invented tailnet name is not a finding" {
   local dot="."
   put app.ts "const host = 'invented-tailnet${dot}ts${dot}net'"
@@ -135,6 +140,22 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
   [ "$(rules)" = "cloudflare-id" ]
   rm -f "$PLANT/docs/notes.md"
   put cuts/frontend/edits.patch "zone $(hex 32)"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the skills-lock allowance is for 64-hex hashes: a 32-hex id in skills-lock.json is still a finding" {
+  put skills-lock.json "{\"skills\": {\"ui\": {\"account_id\": \"$(hex 32)\"}}}"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the skills-lock allowance is for hashes: an email in skills-lock.json is still a finding" {
+  local at="@" dot="."
+  put skills-lock.json "{\"skills\": {\"ui\": {\"author\": \"owner${at}mail${dot}invalid-tld-example${dot}org\", \"computedHash\": \"$(hex 64)\"}}}"
+  [ "$(rules)" = "personal-email" ]
+}
+
+@test "the skills-lock allowance is for one file: a 64-hex value in another file is still a finding" {
+  put skills.json "{\"computedHash\": \"$(hex 64)\"}"
   [ "$(rules)" = "cloudflare-id" ]
 }
 
