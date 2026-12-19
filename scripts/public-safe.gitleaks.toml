@@ -105,6 +105,12 @@ paths = ['''(?:^|/)cuts/frontend/edits\.patch$''']
 regexes = ['''^[0-9a-f]{64}$''']
 
 [[rules.allowlists]]
+description = "A 64-hex SHA-256 content hash in skills-lock.json (a skill's computed hash, refreshed by the lock): a checksum, not a key. That file and that length only; an email there is still caught, and 32-hex ids and UUIDs stay flagged"
+condition = "AND"
+paths = ['''(?:^|/)skills-lock\.json$''']
+regexes = ['''^[0-9a-f]{64}$''']
+
+[[rules.allowlists]]
 description = "A content hash in a lock file (scripts/ci/release-scripts.lock, scripts/heavy-lock.lock, a package manager's lock): a checksum, not a Cloudflare id"
 paths = [
   '''\.lock$''',
