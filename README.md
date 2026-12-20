@@ -28,13 +28,30 @@ They were cut out of the author's agent configuration repo, where they run on ev
 
 ## Try it
 
-You need `bash`, `git`, `python3` (written and tested on 3.12), `jq`, [`gitleaks`](https://github.com/gitleaks/gitleaks) and [`bats`](https://github.com/bats-core/bats-core). `gh` is used by the merge, close and one-repo guards at run time; the tests use a stand-in.
+Linux and WSL2 (Ubuntu 24.04 tested) are the clean-machine targets. The guards need `bash`, `git`, `python3` (written and tested on 3.12), `jq`, [`gitleaks`](https://github.com/gitleaks/gitleaks) and [`bats`](https://github.com/bats-core/bats-core). `gh` is used by the merge, close and one-repo guards at run time; the tests use a stand-in.
+
+On a bare Ubuntu or WSL2 machine, one command installs `git`, clones the repo and runs the installer:
+
+```bash
+sudo=""; [ "$(id -u)" -eq 0 ] || sudo=sudo; $sudo apt-get update && $sudo apt-get install --yes --no-install-recommends git ca-certificates && git clone https://github.com/deanjstone/agent-guardrails.git && bash agent-guardrails/scripts/install.sh
+```
+
+If `git` is already installed, clone and run the one install command:
 
 ```bash
 git clone https://github.com/deanjstone/agent-guardrails.git
 cd agent-guardrails
+bash scripts/install.sh
+```
+
+`scripts/install.sh` installs `python3`, `jq`, `bats`, `curl`, `ca-certificates`, `gh` where apt has it, and the pinned `gitleaks` onto `PATH`. Then run the tests:
+
+```bash
+cd agent-guardrails
 bats --jobs 1 tests
 ```
+
+From clone to green tests takes about three minutes on Ubuntu 24.04.
 
 Run a guard by hand. A refusal prints the reason and exits 2; an allowed call prints nothing and exits 0:
 
@@ -98,7 +115,7 @@ Two files these scripts used in the repo they came from are not here, and both a
 ## Layout
 
 - `hooks/`: the guards and `verify-claim.sh`.
-- `scripts/`: the scans, the deploy-gate installer and the anti-slop tools.
+- `scripts/`: the scans, the tools and deploy-gate installers and the anti-slop tools.
 - `tools/anti-slop/`: the canonical rules and their manifest.
 - `tests/`: bats tests for every guard and script, with a throwaway `$HOME` per test.
 - `docs/`: the rationale for the merge gate and the fail-closed rule, the deploy gate diagram and the anti-slop notes.
