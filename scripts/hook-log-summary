@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Summarise guard decision logs.
+
+Usage:
+  hook-log-summary [--since 24h] [--log PATH]
+
+Prints counts per hook and decision for entries in the time window, then every
+error line. Plain text. Reads the current log and rotated siblings (.1, .2, .3).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+def parse_since(value: str) -> timedelta:
+    value = (value or "24h").strip().lower()
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    if len(value) < 2 or value[-1] not in units:
+        raise ValueError(f"invalid --since value: {value!r} (use e.g. 24h, 30m, 2d)")
+    number = float(value[:-1])
+    if number < 0:
+        raise ValueError(f"invalid --since value: {value!r}")
+    return timedelta(seconds=number * units[value[-1]])
+
+
+def parse_ts(value: str) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def log_paths(primary: Path) -> list[Path]:
+    paths = [primary]
+    for index in range(1, 4):
+        candidate = primary.with_name(f"{primary.name}.{index}")
+        paths.append(candidate)
+    # Read oldest to newest for stable output.
+    existing = [p for p in paths if p.exists()]
+    return list(reversed(existing))
+
+
+def load_entries(primary: Path) -> list[dict]:
+    entries: list[dict] = []
+    for path in log_paths(primary):
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(item, dict):
+                        entries.append(item)
+        except OSError:
+            continue
+    return entries
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="hook-log-summary", add_help=True)
+    parser.add_argument("--since", default="24h", help="time window (e.g. 30m, 24h, 7d)")
+    parser.add_argument("--log", default=os.environ.get("ARGUS_HOOK_LOG", ""), help="log file path")
+    args = parser.parse_args(argv)
+
+    try:
+        window = parse_since(args.since)
+    except ValueError as error:
+        print(f"hook-log-summary: {error}", file=sys.stderr)
+        return 2
+
+    log_file = Path(args.log) if args.log else Path.home() / ".argus" / "logs" / "guard-decisions.jsonl"
+    now = datetime.now(timezone.utc)
+    cutoff = now - window
+
+    entries = load_entries(log_file)
+    selected = []
+    for entry in entries:
+        ts = parse_ts(entry.get("ts", ""))
+        if ts is None or ts >= cutoff:
+            # If ts is unreadable, skip rather than guess; but keep entries with no ts? better skip.
+            if ts is None:
+                continue
+            selected.append((ts, entry))
+
+    counts: dict[tuple[str, str], int] = {}
+    hooks: set[str] = set()
+    errors: list[tuple[datetime, dict]] = []
+    for ts, entry in selected:
+        hook = str(entry.get("hook", "unknown"))
+        decision = str(entry.get("decision", "unknown"))
+        hooks.add(hook)
+        counts[(hook, decision)] = counts.get((hook, decision), 0) + 1
+        if decision == "error":
+            errors.append((ts, entry))
+
+    print(f"hook-log-summary: since {args.since} (cutoff {cutoff.strftime('%Y-%m-%dT%H:%M:%SZ')})")
+    print(f"log: {log_file}")
+    print(f"entries: {len(selected)}")
+    if not selected:
+        print("no entries in window")
+        return 0
+
+    decisions = ["allow", "block", "error"]
+    header = "hook | allow | block | error | total"
+    print("")
+    print(header)
+    print("-" * len(header))
+    for hook in sorted(hooks):
+        row = []
+        total = 0
+        for decision in decisions:
+            value = counts.get((hook, decision), 0)
+            row.append(str(value))
+            total += value
+        print(f"{hook} | {row[0]} | {row[1]} | {row[2]} | {total}")
+
+    print("")
+    print(f"errors: {len(errors)}")
+    for ts, entry in errors:
+        # Fixed fields only; never print command text or input.
+        parts = {
+            "ts": entry.get("ts", ""),
+            "hook": entry.get("hook", ""),
+            "tool": entry.get("tool", ""),
+            "decision": entry.get("decision", ""),
+            "reason": entry.get("reason", ""),
+            "duration_ms": entry.get("duration_ms", 0),
+        }
+        print(json.dumps(parts, separators=(",", ":"), ensure_ascii=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
