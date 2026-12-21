@@ -105,6 +105,20 @@ The deploy gate is installed as a read-only copy outside every checkout, so a me
 
 Settings are environment variables, all optional; [.env.example](.env.example) lists them with their defaults. `merge-gate.py` has no `--merge` exception unless `MERGE_GATE_MERGE_COMMIT_REPO` names one, and the anti-slop drift check reads its consumers from `ANTI_SLOP_CONSUMERS`. Nothing here reads a secret or calls a service other than `gh`.
 
+## Decision log
+
+Each guard appends one JSON line per decision to `~/.argus/logs/guard-decisions.jsonl` (override with `ARGUS_HOOK_LOG`). The line holds fixed fields only: `ts` (UTC), `hook`, `tool` (or event), `decision` (`allow`, `block`, or `error`), `reason` (a fixed code) and `duration_ms`. Command text, file contents, environment values and secret-shaped input are never logged. A logging failure never changes the guard's decision.
+
+The log rotates at 5 MB and keeps three files (`guard-decisions.jsonl`, `.1`, `.2`, `.3`).
+
+Summarise a window with:
+
+```bash
+python3 scripts/hook-log-summary --since 24h
+```
+
+It prints counts per hook and decision, then every `error` line.
+
 ## Standalone limits
 
 Two files these scripts used in the repo they came from are not here, and both are optional:
