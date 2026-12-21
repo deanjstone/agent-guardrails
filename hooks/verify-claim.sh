@@ -87,7 +87,11 @@ set -uo pipefail
 # shellcheck source=/dev/null
 _HOOK_LOG_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/hook-log.sh"
 [ ! -f "$_HOOK_LOG_SH" ] || source "$_HOOK_LOG_SH"
-VERIFY_CLAIM_START_MS=$(hook_log_now_ms 2>/dev/null || python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 0)
+if declare -F hook_log_now_ms >/dev/null 2>&1; then
+  VERIFY_CLAIM_START_MS=$(hook_log_now_ms 2>/dev/null || echo 0)
+else
+  VERIFY_CLAIM_START_MS=0
+fi
 
 GH_BIN="${GH_BIN:-gh}"
 PNPM_BIN="${PNPM_BIN:-pnpm}"
