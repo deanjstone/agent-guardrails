@@ -45,7 +45,14 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+try:
+    from hook_log import log_decision
+except Exception:
+    def log_decision(*_a, **_k):
+        return None
 
 HERE = Path(__file__).resolve().parent
 GH_TIMEOUT_SECONDS = 20
@@ -654,6 +661,34 @@ def violation(command, cwd):
     return check_command(command, directory)
 
 
+def reason_code(message):
+    if not message:
+        return "allow"
+    if "merge with --rebase" in message:
+        return "merge_not_rebase"
+    if "merges without waiting" in message:
+        return "merge_bypass_flag"
+    if "never deleted" in message:
+        return "merge_delete_branch"
+    if "not every check" in message:
+        return "checks_not_green"
+    if "no checks are reported" in message:
+        return "no_checks"
+    if "could not read the PR" in message:
+        return "lookup_failed"
+    if "merge conflicts" in message:
+        return "conflict"
+    if "state is" in message and "not OPEN" in message:
+        return "state_not_open"
+    if "force-push to" in message:
+        return "protected_force_push"
+    if "plain force-push" in message:
+        return "plain_force_push"
+    if "REST API skips" in message:
+        return "api_merge"
+    return "block"
+
+
 def run_check_merge_cli(argv):
     """Library CLI entry point for scripts/worker/merge-gate-lib.sh.
 
@@ -661,6 +696,7 @@ def run_check_merge_cli(argv):
     Prints headRefOid on stdout and exits 0 when allowed; prints the reason on stderr
     and exits 1 when blocked; exits 2 on usage error.
     """
+    started = time.monotonic()
     cwd = os.getcwd()
     index = 0
     merge_tokens = None
@@ -669,6 +705,7 @@ def run_check_merge_cli(argv):
         if token == "--cwd":
             if index + 1 >= len(argv):
                 print("merge-gate: --cwd requires a directory", file=sys.stderr)
+                log_decision("merge-gate", "cli", "error", "usage_error", started)
                 return 2
             cwd = argv[index + 1]
             index += 2
@@ -680,38 +717,49 @@ def run_check_merge_cli(argv):
             break
     if not merge_tokens:
         print("merge-gate: --check-merge requires gh pr merge arguments", file=sys.stderr)
+        log_decision("merge-gate", "cli", "error", "usage_error", started)
         return 2
     message, sha = check_merge_gate(merge_tokens, cwd)
     if message is not None:
         print(message, file=sys.stderr)
+        log_decision("merge-gate", "cli", "block", reason_code(message), started)
         return 1
     if sha:
         print(sha)
+    log_decision("merge-gate", "cli", "allow", "allow", started)
     return 0
 
 
 def main():
+    started = time.monotonic()
     if len(sys.argv) > 1 and sys.argv[1] == "--check-merge":
         return run_check_merge_cli(sys.argv[2:])
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError) as error:
         print(f"Blocked by merge-gate: could not parse hook input ({error})", file=sys.stderr)
+        log_decision("merge-gate", "unknown", "error", "parse_error", started)
         return 2
     if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+        log_decision("merge-gate", str(payload.get("tool_name", "unknown")) if isinstance(payload, dict) else "unknown", "allow", "not_applicable", started)
         return 0
+    tool = str(payload.get("tool_name", "unknown"))
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
+        log_decision("merge-gate", tool, "allow", "not_applicable", started)
         return 0
 
     try:
         message = violation(command, payload.get("cwd"))
     except ValueError:
+        log_decision("merge-gate", tool, "allow", "unparseable_allow", started)
         return 0  # a command this cannot parse is allowed
     if message is None:
+        log_decision("merge-gate", tool, "allow", "allow", started)
         return 0
     print(message, file=sys.stderr)
+    log_decision("merge-gate", tool, "block", reason_code(message), started)
     return 2
 
 
@@ -721,6 +769,10 @@ def guarded_main():
         return main()
     except Exception as error:  # a guard bug must fail closed, never open
         print(f"Blocked by merge-gate: internal error ({type(error).__name__}: {error})", file=sys.stderr)
+        try:
+            log_decision("merge-gate", "unknown", "error", "internal_error", time.monotonic())
+        except Exception:
+            pass
         return 2
 
 

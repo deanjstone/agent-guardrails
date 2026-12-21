@@ -53,6 +53,13 @@ import re
 import shlex
 import subprocess
 import sys
+import time
+
+try:
+    from hook_log import log_decision
+except Exception:
+    def log_decision(*_a, **_k):
+        return None
 
 GATE = "deploy-gate"
 DEPLOY_BRANCH = "deploy"
@@ -667,26 +674,64 @@ def emit(decision, reason):
     }))
 
 
+def reason_code(reason, kind):
+    text = str(reason)
+    if "t3 auth" in text:
+        return "t3_auth"
+    if "installed deploy gate protects itself" in text:
+        return "gate_self"
+    if "live settings.json" in text:
+        return "settings_self"
+    if "promotion script" in text:
+        return "promote_script"
+    if "deploy.sh" in text:
+        return "deploy_script"
+    if "installing the deploy gate" in text:
+        return "gate_install"
+    if "uninstalling Antigravity" in text:
+        return "uninstall_guard"
+    if "deploy branch" in text or "moves production" in text and "git push" in text:
+        return "deploy_push"
+    if "GitHub API write" in text:
+        return "deploy_api"
+    if "deploy workflow" in text:
+        return "deploy_workflow"
+    if "wrangler" in text:
+        return "wrangler"
+    if "Supabase" in text or "supabase" in text:
+        return "supabase"
+    if "Cloudflare" in text:
+        return "cloudflare"
+    return "deploy" if kind == "deploy" else "forbidden"
+
+
 def main():
+    started = time.monotonic()
     try:
         payload = json.loads(sys.stdin.read())
         if not isinstance(payload, dict):
             raise ValueError("hook input is not a JSON object")
     except ValueError as error:
         emit("deny", f"{GATE}: unreadable hook input ({error}); failing closed.")
+        log_decision("deploy-gate", "unknown", "error", "parse_error", started)
         return 0
     mode = payload.get("permission_mode")
+    tool = str(payload.get("tool_name", "unknown"))
     try:
         classify(payload)
+        log_decision("deploy-gate", tool, "allow", "allow", started)
     except Forbidden as reason:
         emit("deny", f"{GATE}: {reason}. Denied in every permission mode.")
+        log_decision("deploy-gate", tool, "block", reason_code(reason, "forbidden"), started)
     except Deploy as reason:
         if mode == "default":
             emit("ask", f"{GATE}: {reason}. {ASK_HINT}")
         else:
             emit("deny", f"{GATE}: {reason}. Permission mode is {mode or 'missing'}. {DENY_HINT}")
+        log_decision("deploy-gate", tool, "block", reason_code(reason, "deploy"), started)
     except Exception as error:  # a gate bug must fail closed, never open
         emit("deny", f"{GATE}: internal error ({type(error).__name__}: {error}); failing closed.")
+        log_decision("deploy-gate", tool, "error", "internal_error", started)
     return 0
 
 

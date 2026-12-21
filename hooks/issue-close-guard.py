@@ -38,7 +38,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+try:
+    from hook_log import log_decision
+except Exception:
+    def log_decision(*_a, **_k):
+        return None
 
 ORCHESTRATOR_DIRS = ("aquila", "afk")
 OPT_IN = re.compile(r"(?:^|[\s;&|(])ARGUS_OWNER_CLOSE=1(?=$|[\s;&|)])")
@@ -243,38 +250,70 @@ def set_issue_state_violation(tool_input, cwd):
     return closing_refusal(url if isinstance(url, str) else None, None, cwd, orchestrator=True)
 
 
-def block(what):
+def reason_code(what):
+    if not what:
+        return "allow"
+    if "hygiene state is unknown" in what:
+        return "hygiene_unknown"
+    if "hygiene:* label" in what:
+        return "hygiene_close"
+    if "closing keyword" in what and "push sends" in what:
+        return "closing_keyword_push"
+    if "closing keyword" in what:
+        return "closing_keyword"
+    if "closes an issue" in what:
+        return "close_issue"
+    return "block"
+
+
+def block(what, tool, started):
     print(REASON.format(what=what), file=sys.stderr)
+    log_decision("issue-close-guard", tool, "block", reason_code(what), started)
     return 2
 
 
 def main():
+    started = time.monotonic()
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError) as error:
         print(f"Blocked by issue-close-guard: could not parse hook input ({error})", file=sys.stderr)
+        log_decision("issue-close-guard", "unknown", "error", "parse_error", started)
         return 2
     if not isinstance(payload, dict):
+        log_decision("issue-close-guard", "unknown", "allow", "not_applicable", started)
         return 0
     cwd = payload.get("cwd")
     tool_input = payload.get("tool_input")
+    tool = str(payload.get("tool_name", "unknown"))
 
-    if payload.get("tool_name") == SET_ISSUE_STATE_TOOL:
+    if tool == SET_ISSUE_STATE_TOOL:
         what = set_issue_state_violation(tool_input if isinstance(tool_input, dict) else {}, cwd)
-        return block(what) if what else 0
-    if payload.get("tool_name") != "Bash":
+        if what:
+            return block(what, tool, started)
+        log_decision("issue-close-guard", tool, "allow", "allow", started)
+        return 0
+    if tool != "Bash":
+        log_decision("issue-close-guard", tool, "allow", "not_applicable", started)
         return 0
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
+        log_decision("issue-close-guard", tool, "allow", "not_applicable", started)
         return 0
 
     orchestrator = in_orchestrator_workspace(os.environ.get("CLAUDE_PROJECT_DIR"), cwd)
     if orchestrator or OPT_IN.search(strip_heredoc_bodies(command)):
         what = bash_hygiene_violation(command, cwd, orchestrator)
-        return block(what) if what else 0
+        if what:
+            return block(what, tool, started)
+        log_decision("issue-close-guard", tool, "allow", "allow", started)
+        return 0
 
     what = violation(command, cwd)
-    return block(what) if what else 0
+    if what:
+        return block(what, tool, started)
+    log_decision("issue-close-guard", tool, "allow", "allow", started)
+    return 0
 
 
 def guarded_main():
@@ -283,6 +322,10 @@ def guarded_main():
         return main()
     except Exception as error:  # a guard bug must fail closed, never open
         print(f"Blocked by issue-close-guard: internal error ({type(error).__name__}: {error})", file=sys.stderr)
+        try:
+            log_decision("issue-close-guard", "unknown", "error", "internal_error", time.monotonic())
+        except Exception:
+            pass
         return 2
 
 

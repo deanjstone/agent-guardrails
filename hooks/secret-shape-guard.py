@@ -30,6 +30,13 @@ import json
 import os
 import re
 import sys
+import time
+
+try:
+    from hook_log import log_decision
+except Exception:
+    def log_decision(*_a, **_k):
+        return None
 
 ENV_TEMPLATES = {"example", "sample", "template", "schema", "dist", "defaults"}
 ENV_FILE = r"(?:\S*/)?\.env(?:\.[\w.-]+)?"
@@ -228,7 +235,7 @@ def bash_reason(command, depth=0):
     for match in CURL_CREDENTIAL.finditer(command):
         user, _, password = match.group(2).partition(":")
         if password and not password.startswith("$"):
-            return "curl has a literal user:password after -u/--user. Put it in a variable read from Bitwarden (-u \"user:$TOKEN\") or a --netrc-file."
+            return ("curl_credential", "curl has a literal user:password after -u/--user. Put it in a variable read from Bitwarden (-u \"user:$TOKEN\") or a --netrc-file.")
     try:
         view, run = separate_strings(strip_data_heredocs(command))
         if PIPE_INTO_RUNNER.search(view):
@@ -243,21 +250,21 @@ def bash_reason(command, depth=0):
 
 def shape_reason(command):
     if CLAUDE_MCP_DUMP.search(command):
-        return "`claude mcp get/list` prints the secrets an MCP server holds in --header or args. Inspect ~/.claude.json with jq on non-secret keys instead."
+        return ("claude_mcp_dump", "`claude mcp get/list` prints the secrets an MCP server holds in --header or args. Inspect ~/.claude.json with jq on non-secret keys instead.")
     for match in ENV_READER.finditer(command):
         if is_env_file(match.group(1)):
-            return f"this prints {match.group(1)} to the transcript. Check one key with `grep -c '^KEY=' {match.group(1)}`, or source it inside the command that needs it."
+            return ("env_file_read", f"this prints {match.group(1)} to the transcript. Check one key with `grep -c '^KEY=' {match.group(1)}`, or source it inside the command that needs it.")
     for match in ENV_GREP.finditer(command):
         if is_env_file(match.group(2)) and not GREP_SILENT.search(" " + match.group(1)):
-            return f"grep prints the matching lines of {match.group(2)}, values included. Use grep -c or grep -q to test for a key."
+            return ("env_grep", f"grep prints the matching lines of {match.group(2)}, values included. Use grep -c or grep -q to test for a key.")
     if BW_LIST_ITEMS.search(command):
-        return "`bw list items` prints every match decrypted. Use `bw get <field> <exact item>` captured into its consumer."
+        return ("bw_list_items", "`bw list items` prints every match decrypted. Use `bw get <field> <exact item>` captured into its consumer.")
     for match in VAULT_READ.finditer(command):
         if printed_to_terminal(command, match.start()):
-            return "this prints a vault value to the transcript. Capture it (X=$(bw get ...)) or pipe it straight into its consumer, and print only non-secret output."
+            return ("vault_read", "this prints a vault value to the transcript. Capture it (X=$(bw get ...)) or pipe it straight into its consumer, and print only non-secret output.")
     for segment in re.split(r"&&|\|\||;|\||\n", command):
         if ENV_DUMP.match(segment.strip()):
-            return "this dumps the environment, secrets included. Test one variable with `[ -n \"${NAME:-}\" ] && echo set`."
+            return ("env_dump", "this dumps the environment, secrets included. Test one variable with `[ -n \"${NAME:-}\" ] && echo set`.")
     return None
 
 
@@ -268,20 +275,26 @@ def reason_for(payload):
         return bash_reason(command)
     path = tool_input.get("file_path")
     if payload.get("tool_name") == "Read" and isinstance(path, str) and is_env_file(path):
-        return f"Read would put the values in {os.path.basename(path)} into the transcript. Check for a key with `grep -c '^KEY=' <file>`."
+        return ("env_file_read", f"Read would put the values in {os.path.basename(path)} into the transcript. Check for a key with `grep -c '^KEY=' <file>`.")
     return None
 
 
 def main():
+    started = time.monotonic()
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         print(f"Blocked by secret-shape-guard: could not parse hook input ({error})", file=sys.stderr)
+        log_decision("secret-shape-guard", "unknown", "error", "parse_error", started)
         return 2
+    tool = str(payload.get("tool_name", "unknown")) if isinstance(payload, dict) else "unknown"
     reason = reason_for(payload) if isinstance(payload, dict) else None
     if reason:
-        print(f"Blocked by secret-shape-guard: {reason}", file=sys.stderr)
+        code, message = reason
+        print(f"Blocked by secret-shape-guard: {message}", file=sys.stderr)
+        log_decision("secret-shape-guard", tool, "block", code, started)
         return 2
+    log_decision("secret-shape-guard", tool, "allow", "allow", started)
     return 0
 
 
@@ -291,6 +304,10 @@ def guarded_main():
         return main()
     except Exception as error:  # a guard bug must fail closed, never open
         print(f"Blocked by secret-shape-guard: internal error ({type(error).__name__}: {error})", file=sys.stderr)
+        try:
+            log_decision("secret-shape-guard", "unknown", "error", "internal_error", time.monotonic())
+        except Exception:
+            pass
         return 2
 
 

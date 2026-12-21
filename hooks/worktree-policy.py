@@ -53,7 +53,14 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+try:
+    from hook_log import log_decision
+except Exception:
+    def log_decision(*_a, **_k):
+        return None
 
 HOME = Path.home()
 REPOS_ROOT = Path(os.environ.get("ARGUS_REPOS_ROOT", HOME / "repos"))
@@ -607,21 +614,50 @@ def remove(payload):
         git("branch", "-d", branch, cwd=repo)
 
 
+def block_reason_code(message):
+    m = str(message)
+    if "worktree add outside" in m:
+        return "worktree_target"
+    if "git worktree remove --force" in m:
+        return "worktree_remove_force"
+    if "git worktree add" in m and "outside" in m:
+        return "worktree_target"
+    if "is a deploy copy" in m:
+        return "primary_write"
+    if "kept " in m and "worktree remove" in m:
+        return "worktree_remove_kept"
+    return "block"
+
+
+def ask_reason_code(asks):
+    text = " ".join(asks)
+    if "prune-merged-branches" in text:
+        return "prune_apply_ask"
+    if "rm/rmdir" in text or "deletes untracked state" in text:
+        return "rm_untracked_ask"
+    return "ask"
+
+
 def main():
+    started = time.monotonic()
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         payload = json.load(sys.stdin)
     except json.JSONDecodeError as error:
         print(f"worktree-policy: unreadable hook input ({error})", file=sys.stderr)
+        log_decision("worktree-policy", mode or "unknown", "error", "parse_error", started)
         sys.exit(2 if mode == "guard" else 1)
     if mode == "guard":
+        tool = str(payload.get("tool_name", "unknown")) if isinstance(payload, dict) else "unknown"
         try:
             asks = guard(payload)
         except Blocked as reason:
             print(f"Blocked by worktree-policy: {reason}", file=sys.stderr)
+            log_decision("worktree-policy", tool, "block", block_reason_code(reason), started)
             sys.exit(2)
         except Exception as error:  # a guard bug must fail closed, never open
             print(f"Blocked by worktree-policy: internal error ({type(error).__name__}: {error})", file=sys.stderr)
+            log_decision("worktree-policy", tool, "error", "internal_error", started)
             sys.exit(2)
         if asks:
             print(json.dumps({"hookSpecificOutput": {
@@ -629,11 +665,37 @@ def main():
                 "permissionDecision": "ask",
                 "permissionDecisionReason": " ".join(asks),
             }}))
+            log_decision("worktree-policy", tool, "block", ask_reason_code(asks), started)
+        else:
+            log_decision("worktree-policy", tool, "allow", "allow", started)
     elif mode == "create":
-        create(payload)
+        try:
+            create(payload)
+        except SystemExit as error:
+            if error.code not in (None, 0):
+                log_decision("worktree-policy", "create", "error", "create_error", started)
+            else:
+                log_decision("worktree-policy", "create", "allow", "allow", started)
+            raise
+        except Exception:
+            log_decision("worktree-policy", "create", "error", "internal_error", started)
+            raise
+        log_decision("worktree-policy", "create", "allow", "allow", started)
     elif mode == "remove":
-        remove(payload)
+        try:
+            remove(payload)
+        except SystemExit as error:
+            if error.code not in (None, 0):
+                log_decision("worktree-policy", "remove", "error", "remove_error", started)
+            else:
+                log_decision("worktree-policy", "remove", "allow", "allow", started)
+            raise
+        except Exception:
+            log_decision("worktree-policy", "remove", "error", "internal_error", started)
+            raise
+        log_decision("worktree-policy", "remove", "allow", "allow", started)
     else:
+        log_decision("worktree-policy", mode or "unknown", "error", "usage_error", started)
         sys.exit("usage: worktree-policy.py guard|create|remove < hook-input.json")
 
 

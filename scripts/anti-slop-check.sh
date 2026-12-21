@@ -21,6 +21,11 @@ set -euo pipefail
 # shellcheck source=scripts/anti-slop-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/anti-slop-lib.sh"
 anti_slop_need_jq
+# shellcheck source=/dev/null
+[ ! -f "$(dirname "${BASH_SOURCE[0]}")/hook-log.sh" ] || source "$(dirname "${BASH_SOURCE[0]}")/hook-log.sh"
+if ! declare -F hook_log_decision >/dev/null 2>&1; then hook_log_decision() { :; }; fi
+if ! declare -F hook_log_now_ms >/dev/null 2>&1; then hook_log_now_ms() { python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 0; }; fi
+ANTI_SLOP_START_MS=$(hook_log_now_ms 2>/dev/null || echo 0)
 
 gh_bin="${GH_BIN:-gh}"
 allow_unreadable=0
@@ -31,6 +36,7 @@ for arg in "$@"; do
     --allow-unreadable) allow_unreadable=1 ;;
     --local) local_only=1 ;;
     -*)
+      hook_log_decision "anti-slop" "check" "error" "usage_error" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true
       echo "usage: anti-slop-check.sh [--allow-unreadable] [<owner/repo> ...] | --local" >&2
       exit 2
       ;;
@@ -46,11 +52,12 @@ fail() {
 
 manifest_hash=$(anti_slop_field '.tree_sha256')
 if [ "$(anti_slop_canonical_hash)" != "$manifest_hash" ]; then
+  hook_log_decision "anti-slop" "check" "block" "canonical_drift" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true
   echo "anti-slop-check: tools/anti-slop/canonical does not match the manifest's tree_sha256; run scripts/anti-slop-sync.sh --rehash" >&2
   exit 1
 fi
 echo "anti-slop-check: canonical copy matches the manifest (tree ${manifest_hash:0:12}, upstream $(anti_slop_field '.upstream.repo')@$(anti_slop_field '.upstream.sha' | cut -c1-9))"
-[ "$local_only" -eq 1 ] && exit 0
+if [ "$local_only" -eq 1 ]; then hook_log_decision "anti-slop" "local" "allow" "pass" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true; exit 0; fi
 
 if [ "${#repos[@]}" -eq 0 ]; then
   if [ -n "${ANTI_SLOP_CONSUMERS:-}" ] && [ -n "${ANTI_SLOP_CONSUMERS//[[:space:]]/}" ]; then
@@ -61,12 +68,14 @@ if [ "${#repos[@]}" -eq 0 ]; then
 fi
 for repo_name in "${repos[@]}"; do
   [[ "$repo_name" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
+    hook_log_decision "anti-slop" "check" "error" "bad_repo_name" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true
     echo "anti-slop-check: not an owner/repo name: $repo_name" >&2
     exit 2
   }
 done
 if [ "${#repos[@]}" -eq 0 ]; then
   echo "anti-slop-check: no consuming repo listed (set ANTI_SLOP_CONSUMERS, or name one as an argument)"
+  hook_log_decision "anti-slop" "check" "allow" "no_consumers" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true
   exit 0
 fi
 
@@ -150,6 +159,8 @@ for repo in "${repos[@]}"; do
 done
 
 if [ "$failed" -ne 0 ]; then
+  hook_log_decision "anti-slop" "check" "block" "drift" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true
   echo "anti-slop-check: drift found; run scripts/anti-slop-sync.sh <repo-worktree> in each repo named above" >&2
   exit 1
 fi
+hook_log_decision "anti-slop" "check" "allow" "pass" "${ANTI_SLOP_START_MS:-0}" 2>/dev/null || true

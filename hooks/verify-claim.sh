@@ -84,6 +84,10 @@ set -uo pipefail
 # belongs to agent-loop, so a checkout of this repo alone runs with the caller's own gh login.
 # shellcheck source=/dev/null
 [ ! -f "$(dirname "${BASH_SOURCE[0]}")/gh-loop-env.sh" ] || source "$(dirname "${BASH_SOURCE[0]}")/gh-loop-env.sh"
+# shellcheck source=/dev/null
+_HOOK_LOG_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/hook-log.sh"
+[ ! -f "$_HOOK_LOG_SH" ] || source "$_HOOK_LOG_SH"
+VERIFY_CLAIM_START_MS=$(hook_log_now_ms 2>/dev/null || python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 0)
 
 GH_BIN="${GH_BIN:-gh}"
 PNPM_BIN="${PNPM_BIN:-pnpm}"
@@ -104,16 +108,19 @@ MEMINFO_FILE="${VERIFY_CLAIM_MEMINFO:-/proc/meminfo}"
 PSI_FILE="${VERIFY_CLAIM_PSI_FILE:-/proc/pressure/memory}"
 
 usage() {
+  hook_log_decision "verify-claim" "${CLAIM:-unknown}" "error" "usage_error" "${VERIFY_CLAIM_START_MS:-0}" 2>/dev/null || true
   sed -n 's/^#   verify-claim.sh/usage: verify-claim.sh/p' "${BASH_SOURCE[0]}" >&2
   exit 2
 }
 
 pass() {
+  hook_log_decision "verify-claim" "${CLAIM:-unknown}" "allow" "pass" "${VERIFY_CLAIM_START_MS:-0}" 2>/dev/null || true
   echo "✅ $*"
   exit 0
 }
 
 fail() {
+  hook_log_decision "verify-claim" "${CLAIM:-unknown}" "block" "fail" "${VERIFY_CLAIM_START_MS:-0}" 2>/dev/null || true
   echo "❌ $*"
   exit 1
 }
