@@ -18,7 +18,7 @@ checkout that worktree belongs to. Blocked, in such a session:
                               having moved into another repo's checkout
 
 Allowed: reading any repo, filing or commenting on issues anywhere, and the
-CONTEXT and CORTEX vaults (they follow their own rules). Sessions outside
+cairn and CORTEX vaults (they follow their own rules). Sessions outside
 ~/.t3/worktrees (the orchestrator in ~/aquila or ~/afk, an owner-driven session)
 are not workers and are untouched.
 

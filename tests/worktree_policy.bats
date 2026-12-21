@@ -2,7 +2,7 @@ load test_helper.bash
 
 # hooks/worktree-policy.py against a fake HOME holding a primary checkout
 # (~/repos/demo), the T3 worktree folder (~/.t3/worktrees) and an exempt vault
-# (~/CONTEXT).
+# (~/cairn).
 
 setup() {
   REPO_ROOT="$(repo_root)"
@@ -12,7 +12,7 @@ setup() {
   PRIMARY="$HOME/repos/demo"
   WORKTREES="$HOME/.t3/worktrees"
   make_repo "$PRIMARY"
-  make_repo "$HOME/CONTEXT"
+  make_repo "$HOME/cairn"
   mkdir -p "$WORKTREES/demo"
   git -C "$PRIMARY" worktree add -q -b feature/existing "$WORKTREES/demo/existing"
 }
@@ -81,7 +81,7 @@ want_bash() {
   [[ "$output" == *"$WORKTREES/demo/"* ]]
   want_edit 2 Write "$PRIMARY/src/new.ts"
   want_edit 0 Edit "$WORKTREES/demo/existing/README.md"
-  want_edit 0 Write "$HOME/CONTEXT/note.md"
+  want_edit 0 Write "$HOME/cairn/note.md"
   want_edit 0 Write "/tmp/scratch-file"
   run policy guard <<< '{"tool_name":"Read","cwd":"/tmp","tool_input":{"file_path":"/etc/hosts"}}'
   [ "$status" -eq 0 ]
@@ -399,7 +399,7 @@ make_removal_fixtures() {
   want_bash 2 "$PRIMARY" "git worktree add -b feature/x ../demo-worktrees/feature-x"
   [[ "$output" == *"$WORKTREES/demo/"* ]]
   want_bash 2 "$WORKTREES/demo/existing" "git worktree add /tmp/elsewhere"
-  want_bash 0 "/tmp" "git -C $HOME/CONTEXT worktree add /tmp/context-wt -b chore/x origin/main"
+  want_bash 0 "/tmp" "git -C $HOME/cairn worktree add /tmp/cairn-wt -b chore/x origin/main"
 }
 
 # --- guard: multi-line commands and variables -----------------------
@@ -452,9 +452,9 @@ make_removal_fixtures() {
 }
 
 @test "create: an exempt vault keeps Claude Code's default location" {
-  run policy create <<< "{\"name\":\"agent-4\",\"cwd\":\"$HOME/CONTEXT\"}"
+  run policy create <<< "{\"name\":\"agent-4\",\"cwd\":\"$HOME/cairn\"}"
   [ "$status" -eq 0 ]
-  [ "${lines[-1]}" = "$HOME/CONTEXT/.claude/worktrees/agent-4" ]
+  [ "${lines[-1]}" = "$HOME/cairn/.claude/worktrees/agent-4" ]
 }
 
 @test "create: outside a git repo fails" {
