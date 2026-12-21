@@ -36,7 +36,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+try:
+    from hook_log import log_decision
+except Exception:
+    def log_decision(*_a, **_k):
+        return None
 
 HERE = Path(__file__).resolve().parent
 SWEEP_VARIABLE = "ARGUS_SWEEP"
@@ -184,26 +191,44 @@ def violation(command, project_dir, cwd):
     return None
 
 
+def reason_code(message):
+    if not message:
+        return "allow"
+    if "not a usable sweep reference" in message:
+        return "sweep_rejected"
+    if "one thread = one repo" in message:
+        return "cross_repo"
+    return "block"
+
+
 def main():
+    started = time.monotonic()
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError) as error:
         print(f"Blocked by one-repo-guard: could not parse hook input ({error})", file=sys.stderr)
+        log_decision("one-repo-guard", "unknown", "error", "parse_error", started)
         return 2
     if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+        log_decision("one-repo-guard", str(payload.get("tool_name", "unknown")) if isinstance(payload, dict) else "unknown", "allow", "not_applicable", started)
         return 0
+    tool = str(payload.get("tool_name", "unknown"))
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
+        log_decision("one-repo-guard", tool, "allow", "not_applicable", started)
         return 0
 
     try:
         message = violation(command, os.environ.get("CLAUDE_PROJECT_DIR"), payload.get("cwd"))
     except ValueError:
+        log_decision("one-repo-guard", tool, "allow", "unparseable_allow", started)
         return 0  # a command this cannot parse is allowed
     if message is None:
+        log_decision("one-repo-guard", tool, "allow", "allow", started)
         return 0
     print(message, file=sys.stderr)
+    log_decision("one-repo-guard", tool, "block", reason_code(message), started)
     return 2
 
 
@@ -213,6 +238,10 @@ def guarded_main():
         return main()
     except Exception as error:  # a guard bug must fail closed, never open
         print(f"Blocked by one-repo-guard: internal error ({type(error).__name__}: {error})", file=sys.stderr)
+        try:
+            log_decision("one-repo-guard", "unknown", "error", "internal_error", time.monotonic())
+        except Exception:
+            pass
         return 2
 
 

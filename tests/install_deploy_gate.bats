@@ -10,8 +10,10 @@ setup() {
   setup_fake_home
   SOURCE_DIR="$(mktemp -d)"
   cp "$REPO_ROOT/hooks/deploy-gate.py" "$SOURCE_DIR/deploy-gate.py"
+  cp "$REPO_ROOT/hooks/hook_log.py" "$SOURCE_DIR/hook_log.py"
   export DEPLOY_GATE_SOURCE="$SOURCE_DIR/deploy-gate.py"
   DEST="$HOME/.local/lib/argus-deploy-gate/deploy-gate.py"
+  LOG_DEST="$HOME/.local/lib/argus-deploy-gate/hook_log.py"
 }
 
 teardown() {
@@ -26,6 +28,10 @@ teardown() {
   [ ! -L "$DEST" ]
   cmp -s "$DEST" "$DEPLOY_GATE_SOURCE"
   [ "$(stat -c '%a' "$DEST")" = "444" ]
+  [ -f "$LOG_DEST" ]
+  [ ! -L "$LOG_DEST" ]
+  cmp -s "$LOG_DEST" "$SOURCE_DIR/hook_log.py"
+  [ "$(stat -c '%a' "$LOG_DEST")" = "444" ]
   [[ "$output" == *"/usr/bin/python3 $DEST"* ]]
 }
 

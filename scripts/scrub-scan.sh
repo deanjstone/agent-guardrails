@@ -25,6 +25,11 @@ set -euo pipefail
 script_path="$(readlink -f "${BASH_SOURCE[0]}")"
 script_root="$(cd "$(dirname "$script_path")/.." && pwd)"
 shared_config="$script_root/scripts/public-safe.gitleaks.toml"
+# shellcheck source=/dev/null
+[ ! -f "$script_root/scripts/hook-log.sh" ] || source "$script_root/scripts/hook-log.sh"
+if ! declare -F hook_log_decision >/dev/null 2>&1; then hook_log_decision() { :; }; fi
+if ! declare -F hook_log_now_ms >/dev/null 2>&1; then hook_log_now_ms() { python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo 0; }; fi
+SCRUB_SCAN_START_MS=$(hook_log_now_ms 2>/dev/null || echo 0)
 
 # Non-interactive hooks (git, Claude Code PreToolUse) may not have ~/.local/bin on PATH.
 if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/bin" ]; then
@@ -35,6 +40,7 @@ if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/bin" ]; then
 fi
 
 usage() {
+  hook_log_decision "scrub-scan" "${mode:-unknown}" "error" "usage_error" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
   echo "usage: $0 [--head | --file <path> | --pre-push [remote url] | --install-hook [repo-dir] | <dir>] [--repo <dir>] [--config <file>]" >&2
   exit 2
 }
@@ -103,6 +109,7 @@ done
 if [ "$mode" = "install-hook" ]; then
   hook_repo="${target:-${repo_arg:-$PWD}}"
   git_common_dir="$(git -C "$hook_repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || {
+    hook_log_decision "scrub-scan" "install-hook" "error" "not_a_repo" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
     echo "scrub-scan: $hook_repo is not a git repository" >&2
     exit 2
   }
@@ -110,6 +117,7 @@ if [ "$mode" = "install-hook" ]; then
   hook_file="$hooks_dir/pre-push"
   marker="# installed by scrub-scan.sh"
   if [ -e "$hook_file" ] && ! grep -qF "$marker" "$hook_file"; then
+    hook_log_decision "scrub-scan" "install-hook" "block" "hook_exists" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
     echo "scrub-scan: refusing to overwrite existing pre-push hook at $hook_file (add '$script_path --pre-push \"\$@\"' to it manually)" >&2
     exit 2
   fi
@@ -122,11 +130,12 @@ exec bash "$script_path" --pre-push "\$@"
 EOF
   chmod +x "$hook_file"
   echo "scrub-scan: installed pre-push hook at $hook_file"
+  hook_log_decision "scrub-scan" "install-hook" "allow" "installed" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
   exit 0
 fi
 
-command -v gitleaks > /dev/null || { echo "scrub-scan: gitleaks is not on PATH" >&2; exit 2; }
-command -v jq > /dev/null || { echo "scrub-scan: jq is not on PATH" >&2; exit 2; }
+command -v gitleaks > /dev/null || { hook_log_decision "scrub-scan" "${mode:-unknown}" "error" "missing_gitleaks" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true; echo "scrub-scan: gitleaks is not on PATH" >&2; exit 2; }
+command -v jq > /dev/null || { hook_log_decision "scrub-scan" "${mode:-unknown}" "error" "missing_jq" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true; echo "scrub-scan: jq is not on PATH" >&2; exit 2; }
 
 tmp_dirs=()
 tmp_files=()
@@ -141,7 +150,7 @@ trap cleanup EXIT
 resolve_config() {
   local repo="$1" shared_only="$2"
   if [ -n "$config_arg" ]; then
-    [ -f "$config_arg" ] || { echo "scrub-scan: config not found: $config_arg" >&2; exit 2; }
+    [ -f "$config_arg" ] || { hook_log_decision "scrub-scan" "${mode:-unknown}" "error" "config_not_found" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true; echo "scrub-scan: config not found: $config_arg" >&2; exit 2; }
     CFG_CWD="$(cd "$(dirname "$config_arg")" && pwd)"
     CFG_PATH="$(basename "$config_arg")"
     return
@@ -175,11 +184,20 @@ scan_dir() {
   )
   exit_code=$?
   set -e
-  [ "$exit_code" -le 1 ] || { echo "scrub-scan: gitleaks failed (exit $exit_code)" >&2; exit 2; }
-  [ -s "$report" ] || { echo "scrub-scan: gitleaks wrote no report (config or run failed)" >&2; exit 2; }
+  if [ "$exit_code" -gt 1 ]; then
+    hook_log_decision "scrub-scan" "${mode:-unknown}" "error" "gitleaks_error" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
+    echo "scrub-scan: gitleaks failed (exit $exit_code)" >&2
+    exit 2
+  fi
+  if [ ! -s "$report" ]; then
+    hook_log_decision "scrub-scan" "${mode:-unknown}" "error" "no_report" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
+    echo "scrub-scan: gitleaks wrote no report (config or run failed)" >&2
+    exit 2
+  fi
   count="$(jq 'length' "$report")"
   if [ "$count" -eq 0 ]; then
     echo "scrub-scan: pass (0 findings)"
+    hook_log_decision "scrub-scan" "${mode:-unknown}" "allow" "pass" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
     return 0
   fi
   echo "scrub-scan: FAIL: $count finding(s)"
@@ -188,12 +206,13 @@ scan_dir() {
   else
     jq -r --arg base "$scan_target/" '.[] | "  \(.RuleID)  \(.File | ltrimstr($base)):\(.StartLine)"' "$report"
   fi
+  hook_log_decision "scrub-scan" "${mode:-unknown}" "block" "findings" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
   return 1
 }
 
 case "$mode" in
   file)
-    [ -f "$target" ] && [ -r "$target" ] || { echo "scrub-scan: $target is not a readable file" >&2; exit 2; }
+    [ -f "$target" ] && [ -r "$target" ] || { hook_log_decision "scrub-scan" "file" "error" "unreadable_file" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true; echo "scrub-scan: $target is not a readable file" >&2; exit 2; }
     workdir="$(mktemp -d)"
     tmp_dirs+=("$workdir")
     cp -- "$target" "$workdir/body.txt"
@@ -201,7 +220,7 @@ case "$mode" in
     scan_dir "$workdir" "$CFG_CWD" "$CFG_PATH" "$target"
     ;;
   dir)
-    [ -d "$target" ] || { echo "scrub-scan: $target is not a directory" >&2; exit 2; }
+    [ -d "$target" ] || { hook_log_decision "scrub-scan" "dir" "error" "not_a_directory" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true; echo "scrub-scan: $target is not a directory" >&2; exit 2; }
     resolve_config "${repo_arg:-$script_root}" 0
     scan_dir "$target" "$CFG_CWD" "$CFG_PATH"
     ;;
@@ -241,6 +260,7 @@ case "$mode" in
     fi
     if [ "${#shas[@]}" -eq 0 ]; then
       echo "scrub-scan: pass (0 findings)"
+      hook_log_decision "scrub-scan" "pre-push" "allow" "no_refs" "${SCRUB_SCAN_START_MS:-0}" 2>/dev/null || true
       exit 0
     fi
     # Deduplicate SHAs while preserving order.
