@@ -14,7 +14,7 @@ setup() {
   HOOK="$REPO_ROOT/hooks/one-repo-guard.py"
   make_repo "$HOME/repos/alpha"
   make_repo "$HOME/repos/beta"
-  make_repo "$HOME/CONTEXT"
+  make_repo "$HOME/cairn"
   mkdir -p "$HOME/.t3/worktrees/alpha" "$HOME/.t3/worktrees/beta" "$HOME/aquila" "$HOME/afk"
   git -C "$HOME/repos/alpha" worktree add -q -b feat/a "$HOME/.t3/worktrees/alpha/feat-a"
   git -C "$HOME/repos/beta" worktree add -q -b feat/b "$HOME/.t3/worktrees/beta/feat-b"
@@ -139,8 +139,8 @@ SWEEP_OPEN='{"state":"OPEN","labels":[{"name":"sweep"},{"name":"wave:w1"}]}'
   allowed
 }
 
-@test "the CONTEXT vault is exempt, like worktree-policy's" {
-  guard "git -C $HOME/CONTEXT commit -m x"
+@test "the cairn vault is exempt, like worktree-policy's" {
+  guard "git -C $HOME/cairn commit -m x"
   allowed
 }
 

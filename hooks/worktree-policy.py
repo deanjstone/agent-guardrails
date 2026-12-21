@@ -4,7 +4,7 @@
 The checkouts in ~/repos/<repo> are deploy copies: they stay on main (or rest detached at origin/deploy) and
 agents never write to them. All work happens in worktrees under
 ~/.t3/worktrees/<repo>/, the folder T3 Code creates its own worktrees in.
-~/CONTEXT and ~/CORTEX are exempt.
+~/cairn and ~/CORTEX are exempt.
 
 Three modes, one per hook event, each reading the hook's JSON on stdin:
 
@@ -58,7 +58,7 @@ from pathlib import Path
 HOME = Path.home()
 REPOS_ROOT = Path(os.environ.get("ARGUS_REPOS_ROOT", HOME / "repos"))
 WORKTREES_ROOT = Path(os.environ.get("ARGUS_WORKTREES_ROOT", HOME / ".t3" / "worktrees"))
-EXEMPT_REPOS = [HOME / "CONTEXT", HOME / "CORTEX"]
+EXEMPT_REPOS = [HOME / "cairn", HOME / "CORTEX"]
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 CONTROL_TOKENS = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
