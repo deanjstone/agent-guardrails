@@ -212,6 +212,53 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
   [ "$(rules)" = "lan-ip" ]
 }
 
+# ---- captured device data: fixtures from a live device -------------------------------------
+
+@test "a Windows machine account string in a fixture is a finding" {
+  local bs='\' host="DESKTOP-SYNTH42" user="example"
+  put tests/fixtures/printer-jobs.json "{\"user\": \"${host}${bs}${user}\"}"
+  [ "$(rules)" = "windows-account" ]
+}
+
+@test "a print job title carrying a document file name is a finding" {
+  local dash="-" ext="docx"
+  local title="Fake Editor ${dash} Invoice 1042 ${dash} Example Client.${ext}"
+  put tests/fixtures/printer-jobs.json "{\"name\": \"${title}\"}"
+  [ "$(rules)" = "print-scan-job-title" ]
+}
+
+@test "a scan job title carrying a document file name is a finding" {
+  local dash="-" ext="pdf"
+  local title="Fake Scanner ${dash} Example Receipt.${ext}"
+  put tests/fixtures/scanner-jobs.json "{\"name\": \"${title}\"}"
+  [ "$(rules)" = "print-scan-job-title" ]
+}
+
+@test "a fixture file whose name says it is real or captured is a finding" {
+  put tests/fixtures/real-device-dump.json '{}'
+  [ "$(rules)" = "captured-fixture-file" ]
+  rm -f "$PLANT/tests/fixtures/real-device-dump.json"
+  put tests/fixtures/captured-printer.json '{}'
+  [ "$(rules)" = "captured-fixture-file" ]
+}
+
+@test "a synthetic fixture passes" {
+  put tests/fixtures/synthetic-device.json '{"device":"synthetic","printer":{"model":"Fake 100","recentJobs":[{"name":"Synthetic test page","user":"test-user","pages":1}]},"files":["sample.pdf"]}'
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a Windows user-profile or environment-variable path is not a machine account" {
+  local bs='\'
+  put notes/windows.md "C:${bs}Users${bs}someone${bs}Documents${bs}notes.txt"
+  put install.ps1 "\$env:TEMP${bs}setup.exe \$env:LOCALAPPDATA${bs}Programs${bs}app.exe"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "an ordinary document file name is not a print or scan job title" {
+  put docs/mocks.json '{ "name": "Example rates notice.pdf" }'
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
 # ---- the one approved T3 thread id (owner decision, 15 Dec 2026) -----------------------
 
 # approved_thread_id: the 64-hex value the shared file allowlists under mcp:launch:. It is read
