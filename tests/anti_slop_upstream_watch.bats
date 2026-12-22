@@ -35,12 +35,21 @@ case "$1 $2" in
       esac
     done
     echo "https://github.com/acme/widgets/issues/9999" ;;
+  "issue comment")
+    shift 3
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --body-file) cp "$2" "$COMMENT_OUT"; shift 2 ;;
+        *) shift ;;
+      esac
+    done ;;
   *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
 esac
 SH
   chmod +x "$GH_FAKE"
   BODY_OUT="$BATS_TEST_TMPDIR/body"
-  export GH_BIN="$GH_FAKE" CALLS BODY_OUT
+  COMMENT_OUT="$BATS_TEST_TMPDIR/comment"
+  export GH_BIN="$GH_FAKE" CALLS BODY_OUT COMMENT_OUT
 }
 
 @test "upstream HEAD equal to the pinned SHA files nothing" {
@@ -51,7 +60,7 @@ SH
   [ "$output" = "0" ]
 }
 
-@test "a new upstream HEAD files one issue naming both SHAs, with the labels and a Mode line" {
+@test "a new upstream HEAD files one issue naming both SHAs, with the labels and no Mode line" {
   UPSTREAM_HEAD="$NEW_SHA" run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(grep -c "issue create" "$CALLS")" -eq 1 ]
@@ -65,7 +74,19 @@ SH
   grep -qF "$NEW_SHA" "$BODY_OUT"
   grep -qF "src/rules/no-reflect-get.ts" "$BODY_OUT"
   grep -qF "docs/reference/anti-slop.md" "$BODY_OUT"
-  grep -qxF "Mode: AFK" <(tail -n 3 "$BODY_OUT" | sed '/^$/d')
+  run grep -qE '^(Mode|Wave):' "$BODY_OUT"
+  [ "$status" -ne 0 ]
+}
+
+@test "the wave reason is filed as the issue's first comment, not in the body" {
+  UPSTREAM_HEAD="$NEW_SHA" run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "issue comment" "$CALLS")" -eq 1 ]
+  grep -qF "issue comment https://github.com/acme/widgets/issues/9999 --repo deanjstone/agent-guardrails" "$CALLS"
+  grep -qF "wave:later" "$COMMENT_OUT"
+  grep -qF "a vendored-copy bump is not urgent" "$COMMENT_OUT"
+  run grep -qF "vendored-copy bump is not urgent" "$BODY_OUT"
+  [ "$status" -ne 0 ]
 }
 
 @test "an issue already filed for that SHA, open or closed, files no second one" {
@@ -95,7 +116,7 @@ SH
   while IFS= read -r call; do
     case "$call" in
       "api repos/dmmulroy/anti-slop/"*) [[ "$call" != *"-X "* && "$call" != *"--method"* ]] ;;
-      "issue list "* | "issue create "*) ;;
+      "issue list "* | "issue create "* | "issue comment "*) ;;
       *) echo "unexpected gh call: $call"; return 1 ;;
     esac
   done <"$CALLS"
