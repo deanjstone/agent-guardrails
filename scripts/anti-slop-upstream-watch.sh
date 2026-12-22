@@ -66,10 +66,6 @@ $changed
 $impact
 
 Bump procedure: \`docs/reference/anti-slop.md\` (Bumping upstream). Filed by \`scripts/anti-slop-upstream-watch.sh\` (weekly \`Anti-slop upstream watch\` workflow), at most once per upstream SHA.
-
-Wave: \`wave:later\`, a vendored-copy bump is not urgent; the orchestrator may move it.
-
-Mode: AFK
 EOF
 
 if [ "$dry_run" -eq 1 ]; then
@@ -82,4 +78,11 @@ fi
 url=$("$gh_bin" issue create --repo "$issue_repo" --title "$title" --body-file "$body_file" \
   --label mode:afk --label type:chore --label wave:later)
 rm -f "$body_file"
+
+wave_file=$(mktemp)
+cat >"$wave_file" <<'EOF'
+Wave `wave:later`: a vendored-copy bump is not urgent; the orchestrator may move it.
+EOF
+"$gh_bin" issue comment "$url" --repo "$issue_repo" --body-file "$wave_file" >/dev/null
+rm -f "$wave_file"
 echo "anti-slop-upstream-watch: filed $url"
