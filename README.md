@@ -20,7 +20,7 @@ They were cut out of the author's agent configuration repo, where they run on ev
 | `hooks/email-send-guard.py` | MCP | Sending or replying to email without asking first. |
 | `hooks/agy-hook-adapter.py`, `hooks/agy-permissions-guard.py` | Antigravity | The adapter runs the guards above under Antigravity's `hooks.json`; the permissions guard ports the `deny` and `ask` rules. |
 | `hooks/verify-claim.sh` | by hand | Checks an agent's "done": `pr`, `merged`, `tests`, `resolution`, `closed`, `pushed`. A claim counts once the check passes. |
-| `scripts/scrub-scan.sh` | by hand, CI | [gitleaks](https://github.com/gitleaks/gitleaks) plus personal-data rules (`scripts/public-safe.gitleaks.toml`): addresses, hostnames, emails, phone numbers, cloud ids. Prints no value. Also a pre-push hook (`--install-hook`). |
+| `scripts/scrub-scan.sh` | by hand, CI | [gitleaks](https://github.com/gitleaks/gitleaks) plus personal-data rules (`scripts/public-safe.gitleaks.toml`): addresses, hostnames, emails, phone numbers, cloud ids, and captured device data (Windows machine accounts, print or scan job titles that carry a document file name, fixture files named real or captured). Prints no value. Also a pre-push hook (`--install-hook`). |
 | `scripts/scrub-body-scan.sh`, `scripts/gh-safe-post.sh` | CI, by hand | The same scan on issue, PR and comment bodies, before and after they post. |
 | `scripts/anti-slop-*.sh`, `tools/anti-slop/` | CI | A pinned copy of the [anti-slop](https://github.com/dmmulroy/anti-slop) oxlint rules, a sync script, and a drift check across the repos that vendor it. [Notes](docs/reference/anti-slop.md). |
 
