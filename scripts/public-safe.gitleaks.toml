@@ -1,7 +1,9 @@
 # The scrub rules `scripts/repo-readiness.sh` point 5 runs on a new public repo's
 # default-branch tree: gitleaks' default rules plus the personal-data
 # rules of the public-flip audit (personal-provider email, tailnet hostname and
-# address, LAN address, AU mobile, Cloudflare ids). Same rules as skills/.gitleaks.toml.
+# address, LAN address, AU mobile, Cloudflare ids) and captured device data
+# (Windows machine accounts, print or scan job titles with a document file name,
+# fixture files named real or captured). Same rules as skills/.gitleaks.toml.
 # Private values live in Bitwarden Secrets Manager, named `<REPO>_<KEY>`, never in a tree.
 #
 # Each allowlist sits inside the rule it silences (`[[rules.allowlists]]`), never in a global
@@ -92,6 +94,33 @@ keywords = ["cloudflareaccess.com"]
 [[rules.allowlists]]
 description = "Placeholder team names"
 regexes = ['''^(?:owner|team|evil|example)\.cloudflareaccess\.com$''']
+
+[[rules]]
+id = "windows-account"
+description = "A Windows MACHINE\\user account string from a captured device (an uppercase machine hostname with a digit or hyphen, one or two backslashes, and a lowercase user name)"
+regex = '''\b[A-Z][A-Z0-9-]*[0-9-][A-Z0-9-]*[A-Z0-9]\\+[a-z][a-z0-9._-]{3,30}\b'''
+
+[[rules.allowlists]]
+description = "A JSON newline, tab, return, backspace or form-feed escape before a word (\\n, \\t, ...), or a JSON unicode escape (\\uXXXX), not a single-backslash machine account"
+regexTarget = "secret"
+regexes = [
+  '''^[A-Z][A-Z0-9-]*[0-9-][A-Z0-9-]*[A-Z0-9]\\[nrtbf]''',
+  '''^[A-Z][A-Z0-9-]*[0-9-][A-Z0-9-]*[A-Z0-9]\\u[0-9a-fA-F]{4}''',
+]
+
+[[rules.allowlists]]
+description = "A binary asset (image, archive, font, media, compiled file), not a captured text fixture"
+paths = ['''(?i)\.(?:psd|webp|png|jpe?g|gif|ico|bmp|tiff?|pdf|zip|gz|tgz|xz|7z|rar|woff2?|ttf|otf|eot|mp3|mp4|mov|avi|webm|wasm|exe|dll|so|dylib|bin|dat|class|jar)$''']
+
+[[rules]]
+id = "print-scan-job-title"
+description = "A print or scan job title that carries a document file name (job name or title key, or a print/scan job line, with a spaced dash and a document extension)"
+regex = '''(?i)(?:"(?:name|title|job(?:[_-]?name)?|document(?:[_-]?name)?)"\s*:\s*"|\b(?:print|scan)(?:er|ning)?\s+job[^\n]{0,16}?[:=]\s*"?)[^"\n]*\s[-–—]\s[^"\n]*\.(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|tiff?|heic|odt|rtf|csv)\b'''
+
+[[rules]]
+id = "captured-fixture-file"
+description = "A fixture file whose name says it holds data captured from a real device"
+path = '''(?i)(?:^|/)(?:_*fixtures?_*|testdata|test-data|samples?|mocks?)/.*\b(?:real|captured)\b.*$'''
 
 [[rules]]
 id = "cloudflare-id"
