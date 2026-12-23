@@ -582,3 +582,97 @@ git push origin abc:deploy
 EOF"
   asked
 }
+
+# --- git add / git commit that only name a script (deanjstone-hl/config#2656) ---
+
+# refused <command>: asks in default mode and denies in bypassPermissions
+refused() {
+  gate_bash "$1"
+  asked || { echo "not asked: $1"; return 1; }
+  gate_bash "$1" bypassPermissions
+  denied || { echo "not denied: $1"; return 1; }
+}
+
+@test "a multi-line git add or commit that names deploy.sh passes in every mode" {
+  local command mode
+  for command in \
+    $'git commit -m "fix: thing\n\ndeploy.sh now exits non-zero"' \
+    $'git commit -m \'fix: thing\n\ndeploy.sh now exits non-zero\'' \
+    $'git commit -m "fix: say \\"why\\"\ndeploy.sh"' \
+    $'git add \\\n  deploy.sh' \
+    $'git add scripts/install.sh \\\n  deploy.sh\ngit commit -m "fix: a\n\ndeploy.sh b"' \
+    $'cd /tmp && git add deploy.sh && git commit -m "fix: a\ndeploy.sh b"' \
+    $'git -C /tmp add deploy.sh; git -C /tmp commit -am "fix: a\npromote.sh b"'; do
+    for mode in default bypassPermissions none; do
+      gate_bash "$command" "$mode"
+      passed || { echo "gated in $mode: $command"; return 1; }
+    done
+  done
+}
+
+@test "a multi-line commit message does not hide a command chained, piped or redirected around it" {
+  local command
+  for command in \
+    'git add deploy.sh && ./deploy.sh' \
+    'git add deploy.sh; ./deploy.sh' \
+    'git add deploy.sh || ./deploy.sh' \
+    'git add deploy.sh & ./deploy.sh' \
+    'git add deploy.sh | ./deploy.sh' \
+    $'git add deploy.sh\n./deploy.sh' \
+    $'git commit -m \'a\ndeploy.sh\' && ./deploy.sh' \
+    $'git commit -m "a\ndeploy.sh"; ./deploy.sh' \
+    $'git commit -m "a\\"\nb"\n./deploy.sh' \
+    $'git commit -m "a\ndeploy.sh" | ./deploy.sh' \
+    $'git commit -m "a\ndeploy.sh" > >(./deploy.sh)' \
+    $'git commit -m "a\ndeploy.sh" -F <(./deploy.sh)' \
+    $'git add x < <(./deploy.sh)' \
+    $'git add \\\\\ndeploy.sh' \
+    $'git add x # \\\ndeploy.sh' \
+    $'git add \\\n  x\n./deploy.sh'; do
+    refused "$command" || return 1
+  done
+}
+
+@test "a substitution or backticks in a git argument or commit message is still run and gated" {
+  local command
+  for command in \
+    'git add $(./deploy.sh)' \
+    'git commit -m "x $(./deploy.sh)"' \
+    'git commit -m "x `./deploy.sh`"' \
+    $'git commit -m "a\n$(./deploy.sh)"' \
+    $'git commit -m "a\n`./deploy.sh`"' \
+    $'git commit -m "a\ndeploy.sh" -m $(./deploy.sh)'; do
+    refused "$command" || return 1
+  done
+}
+
+@test "a script handed to git to run, by config, rebase or environment, is gated" {
+  local command
+  for command in \
+    "git -c alias.x='!./deploy.sh' x" \
+    'git -c core.pager=./deploy.sh log' \
+    'git -c core.editor=./deploy.sh commit' \
+    'git -c core.hooksPath=./deploy.sh commit -m x' \
+    'git -c core.sshCommand=./deploy.sh fetch' \
+    'git rebase -x ./deploy.sh main' \
+    'git rebase --exec=./deploy.sh main' \
+    'git rebase -i --exec ./deploy.sh main' \
+    'GIT_EDITOR=./deploy.sh git commit' \
+    'env GIT_SEQUENCE_EDITOR=./deploy.sh git rebase -i main' \
+    'GIT_SSH_COMMAND=./deploy.sh git fetch'; do
+    refused "$command" || return 1
+  done
+}
+
+@test "ordinary git config, rebase exec and editor settings pass" {
+  local command
+  for command in \
+    'git -c core.pager=cat log --oneline' \
+    "git -c alias.st='status -sb' st" \
+    'git -c user.name=x commit -m "deploy.sh: fix"' \
+    'git rebase -x "bats tests/deploy_gate.bats" origin/main' \
+    'GIT_EDITOR=true git rebase --continue'; do
+    gate_bash "$command" bypassPermissions
+    passed || { echo "gated: $command"; return 1; }
+  done
+}
