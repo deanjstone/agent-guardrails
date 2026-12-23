@@ -29,11 +29,19 @@ What counts as a deploy:
       query: reads too, because parsing SQL to spot a write is unreliable
   the gate itself: its installed copy, its installer and the live settings.json
       that registers it
+  any of these handed to git to run: `-c` program settings and `!` aliases,
+      `rebase --exec`, and GIT_EDITOR-style environment prefixes
 
 Text that is only data is left alone: a heredoc body fed to cat or gh (or to
 any command reading it as `--body-file -`), at any nesting depth, and the
 arguments of gh, git commit or echo. Text that is run is checked: a heredoc fed
 to a shell, `bash -c`, `eval`, `ssh` and $( ... ) substitutions.
+
+Lines are read one at a time, so a line inside a multi-line quoted string can
+look like a command. Only one shape is read with its quotes spanning lines
+instead: `cd`, `git add` and `git commit` joined by `&&`, `;` or newlines, with
+nothing the shell would run or redirect. Every other command gets the line by
+line reading, plus the quote-aware one on top, which can only add refusals.
 
 A command word that is a shell variable (`W="npx wrangler"; $W secret put X`)
 is read through its assignment in the same script. One that cannot be
@@ -466,8 +474,52 @@ def check_dynamic_command(argv, scope):
         check_supabase(argv[1:])
 
 
+GIT_PROGRAM_VARIABLES = {
+    "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "EDITOR", "VISUAL", "PAGER",
+    "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EXTERNAL_DIFF",
+}
+GIT_PROGRAM_CONFIG = re.compile(
+    r"^(core\.(pager|editor|hookspath|sshcommand|fsmonitor|askpass)|sequence\.editor|pager\..+"
+    r"|diff\.external|credential\.helper)$",
+    re.IGNORECASE,
+)
+
+
+def git_programs(words):
+    """The strings a git command line hands to git to run: config, environment, rebase --exec."""
+    start = next((i for i, word in enumerate(words) if os.path.basename(word) == "git"), None)
+    if start is None:
+        return []
+    programs = []
+    for word in words[:start]:
+        name, _, value = word.partition("=")
+        if name in GIT_PROGRAM_VARIABLES:
+            programs.append(value)
+    args = words[start + 1:]
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        if args[index] == "-c" and index + 1 < len(args):
+            key, _, value = args[index + 1].partition("=")
+            if GIT_PROGRAM_CONFIG.match(key):
+                programs.append(value)
+            elif key.lower().startswith("alias.") and value.startswith("!"):
+                programs.append(value[1:])
+        index += 2 if args[index] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+    if args[index:index + 1] == ["rebase"]:
+        rest = args[index + 1:]
+        for position, word in enumerate(rest):
+            if word in ("-x", "--exec"):
+                programs.extend(rest[position + 1:position + 2])
+            elif word.startswith("--exec="):
+                programs.append(word[len("--exec="):])
+            elif word.startswith("-x"):
+                programs.append(word[2:])
+    return programs
+
+
 def check_argv(argv, cwd, found, scope=None, depth=0):
     scope = scope or Scope()
+    words = argv
     argv = strip_prefixes(argv)
     if not argv:
         return cwd
@@ -511,6 +563,8 @@ def check_argv(argv, cwd, found, scope=None, depth=0):
             check_command(" ".join(payload), cwd, found, scope)
         return cwd
     if name == "git":
+        for program in git_programs(words):
+            check_command(program, cwd, found, scope)
         check_git(argv, cwd)
     elif name == "gh":
         check_gh(argv)
@@ -626,6 +680,112 @@ def check_command(command, cwd, found, scope=None):
                 found.append(str(reason))
 
 
+PLAIN_WORD_CHAR = re.compile(r"[A-Za-z0-9_./:=@%+,~-]")
+WORD_BREAKS = set(";&|()`\n")
+
+
+def read_words(command):
+    """Split a script into simple commands, letting quotes span lines.
+
+    Returns (argvs, plain), or None for an unterminated quote or a heredoc.
+    plain means the script holds only literal words joined by `&&`, `;` or
+    newlines: no substitution, variable, redirection, pipe, background job,
+    group or comment.
+    """
+    argvs, argv, word = [], [], None
+    plain = True
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "\\":
+            pair = command[index + 1:index + 2]
+            if pair != "\n":
+                word = (word or "") + pair
+                plain = False
+            index += 2
+            continue
+        if char == "'":
+            end = command.find("'", index + 1)
+            if end == -1:
+                return None
+            word = (word or "") + command[index + 1:end]
+            index = end + 1
+            continue
+        if char == '"':
+            word = word or ""
+            index += 1
+            while index < len(command) and command[index] != '"':
+                if command[index] == "\\":
+                    pair = command[index + 1:index + 2]
+                    if pair != "\n":
+                        word += pair if pair and pair in '"\\$`' else "\\" + pair
+                    index += 2
+                    continue
+                if command[index] in "$`":
+                    plain = False
+                word += command[index]
+                index += 1
+            if index >= len(command):
+                return None
+            index += 1
+            continue
+        if char == "#" and word is None:
+            plain = False
+            end = command.find("\n", index)
+            index = len(command) if end == -1 else end
+            continue
+        if char in " \t" or char in WORD_BREAKS:
+            if word is not None:
+                argv.append(word)
+                word = None
+            if char in WORD_BREAKS:
+                if command.startswith("&&", index):
+                    index += 1
+                elif char not in ";\n":
+                    plain = False
+                if argv:
+                    argvs.append(argv)
+                argv = []
+            index += 1
+            continue
+        if command.startswith("<<", index):
+            return None
+        if not PLAIN_WORD_CHAR.match(char):
+            plain = False
+        word = (word or "") + char
+        index += 1
+    if word is not None:
+        argv.append(word)
+    if argv:
+        argvs.append(argv)
+    return argvs, plain
+
+
+def is_staging_command(argv):
+    """`cd <dir>`, or `git [-C <dir>] add|commit ...`: nothing that runs an argument."""
+    if argv[0] == "cd":
+        return len(argv) == 2 and not argv[1].startswith("-")
+    if argv[0] != "git":
+        return False
+    args = argv[1:]
+    if args[:1] == ["-C"]:
+        args = args[2:]
+    return args[:1] in (["add"], ["commit"])
+
+
+def check_bash(command, cwd, found):
+    words = read_words(command)
+    argvs, plain = words if words else ([], False)
+    if not (plain and all(is_staging_command(argv) for argv in argvs)):
+        check_command(command, cwd, found)
+    scope = Scope()
+    for argv in argvs:
+        try:
+            cwd = check_argv(argv, cwd, found, scope)
+        except Deploy as reason:
+            found.append(str(reason))
+
+
 def check_mcp(tool_name):
     parts = tool_name.split("__")
     if len(parts) < 3:
@@ -655,7 +815,7 @@ def classify(payload):
     cwd = payload.get("cwd") or ""
     if tool == "Bash":
         found = []
-        check_command(tool_input.get("command") or "", cwd, found)
+        check_bash(tool_input.get("command") or "", cwd, found)
         if found:
             raise Deploy(found[0])
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
