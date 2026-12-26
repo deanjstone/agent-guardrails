@@ -302,7 +302,7 @@ def usable_directory(directory):
 def parse_merge(tokens):
     """The flags and selector of `gh pr merge` (tokens after `merge`)."""
     parsed = {"rebase": False, "squash": False, "merge": False, "admin": False, "auto": False,
-              "delete_branch": False, "repo": None, "selector": None}
+              "delete_branch": False, "help": False, "repo": None, "selector": None}
     index = 0
     while index < len(tokens):
         token = tokens[index]
@@ -326,6 +326,8 @@ def parse_merge(tokens):
                 parsed["auto"] = True
             elif name == "--delete-branch":
                 parsed["delete_branch"] = True
+            elif name == "--help":
+                parsed["help"] = True
         elif token.startswith("-") and len(token) > 1:
             for position, letter in enumerate(token[1:], start=1):
                 if letter in MERGE_VALUE_SHORT:
@@ -336,7 +338,9 @@ def parse_merge(tokens):
                     if letter == "R":
                         parsed["repo"] = value
                     break
-                if letter == "r":
+                if letter == "h":
+                    parsed["help"] = True
+                elif letter == "r":
                     parsed["rebase"] = True
                 elif letter == "s":
                     parsed["squash"] = True
@@ -459,6 +463,9 @@ def is_superseded_cancel(entry, rollup):
 def check_merge_gate(tokens, directory):
     """(violation message or None, head SHA or None) for a `gh pr merge` token list."""
     parsed = parse_merge(tokens)
+    if parsed["help"]:
+        # gh prints its usage and merges nothing when a help flag is present.
+        return None, None
     for flag in ("admin", "auto"):
         if parsed[flag]:
             return BYPASS_REASON.format(flag=f"--{flag}"), None
