@@ -129,6 +129,56 @@ PY"
   expect_each allowed "env FOO=1 bash -c 'echo ok'" "set -euo pipefail"
 }
 
+# --- Secrets Manager (bws) shapes that print or store a value -------------------
+
+@test "bws output whose value is printed, or a bws create or edit that prints its result, is blocked" {
+  expect_each blocked \
+    "bws secret list -o json | jq -r '.[].value'" \
+    "bws secret get 0000 | jq -r .value" \
+    "bws secret create NAME \"\$VALUE\" PROJECT" \
+    "bws secret edit --id 0000 --value \"\$VALUE\"" \
+    "bws secret create NAME \"\$VALUE\" PROJECT --output json"
+}
+
+@test "a bws create or edit with a literal value is blocked, even with -o none" {
+  expect_each blocked \
+    "bws secret create NAME literal-value PROJECT -o none" \
+    "bws secret edit --id 0000 --value literal-value -o none"
+}
+
+@test "a bws create or edit with a variable value and -o none, and a jq filter on key, are allowed" {
+  expect_each allowed \
+    "bws secret create NAME \"\$VALUE\" PROJECT -o none" \
+    "bws secret edit --id 0000 --value \"\$VALUE\" -o none" \
+    "bws secret list -o json | jq -r '.[].key'" \
+    "bws secret list -o json | jq -r '.[].key' | sort"
+}
+
+@test "a bws call that passes --access-token on the command line is blocked" {
+  expect_each blocked \
+    "bws secret list --access-token \"\$BWS_ACCESS_TOKEN\"" \
+    "bws run --access-token=\"\$T\" -- ./deploy.sh"
+}
+
+@test "reading the Bitwarden token or master-password file is blocked" {
+  expect_each blocked \
+    "cat ~/.bws_token" \
+    "head -1 \"\$HOME/.bw_master\"" \
+    "tail -n 1 /home/me/.bws_token"
+}
+
+@test "a bare private-value.sh call that prints its value is blocked, a captured one is allowed" {
+  expect_each blocked "scripts/private-value.sh CF_TOKEN" "./scripts/private-value.sh CF_TOKEN; echo done"
+  expect_each allowed \
+    "CF_TOKEN=\$(scripts/private-value.sh CF_TOKEN)" \
+    "scripts/private-value.sh CF_TOKEN | wc -c"
+}
+
+@test "bws run that dumps the environment is blocked, bws run of a script is allowed" {
+  expect_each blocked "bws run -- printenv" "bws run --project p -- env"
+  expect_each allowed "bws run -- ./deploy.sh" "bws run -- npm test"
+}
+
 # --- text that only names a blocked shape ---------------------
 #
 # A heredoc body fed to cat/gh/git, and a quoted argument of echo/printf/gh/git,
