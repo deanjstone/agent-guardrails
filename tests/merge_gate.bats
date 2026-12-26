@@ -274,6 +274,34 @@ run_entry() {
   blocked
 }
 
+@test "gh pr merge --help and -h are read-only and allowed, with no PR lookup" {
+  unset GH_PR_JSON
+  gate 'gh pr merge --help'
+  allowed
+  gate 'gh pr merge -h'
+  allowed
+  [ ! -e "$GH_CALLS" ]
+}
+
+@test "a help flag anywhere in gh pr merge makes it read-only, as gh does" {
+  unset GH_PR_JSON
+  gate 'gh pr merge 12 --help'
+  allowed
+  gate 'gh pr merge 12 --squash -h'
+  allowed
+  gate 'gh pr merge -rh'
+  allowed
+}
+
+@test "a -h that is the value of a flag is not a help flag" {
+  checks "$GREEN"
+  gate 'gh pr merge 12 -R h --rebase'
+  allowed
+  gate 'gh pr merge 12 -Rh --squash'
+  blocked
+  [[ "$output" == *"--rebase"* ]]
+}
+
 @test "the short -r and a cluster such as -rd count as --rebase" {
   checks "$GREEN"
   gate 'gh pr merge 12 -r'
