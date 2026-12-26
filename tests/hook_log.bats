@@ -301,16 +301,20 @@ SH
   # error (usage)
   run bash "$REPO_ROOT/hooks/verify-claim.sh"
   [ "$status" -eq 2 ]
+  # error (refused gh read)
+  run bash "$REPO_ROOT/hooks/verify-claim.sh" resolution 99
+  [ "$status" -eq 3 ]
 
-  [ "$(log_lines)" -eq 3 ]
+  [ "$(log_lines)" -eq 4 ]
   python3 - <<'PY' "$(log_file)"
 import json,sys
 lines=[json.loads(l) for l in open(sys.argv[1])]
-assert [l['decision'] for l in lines] == ['allow','block','error']
+assert [l['decision'] for l in lines] == ['allow','block','error','error']
 assert all(l['hook']=='verify-claim' for l in lines)
 assert lines[0]['reason']=='pass'
 assert lines[1]['reason']=='fail'
 assert lines[2]['reason']=='usage_error'
+assert lines[3]['reason']=='read_error'
 PY
   assert_log_has_no_secret_text
 }

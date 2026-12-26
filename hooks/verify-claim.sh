@@ -74,7 +74,8 @@
 #           on main.
 #
 # Prints one line: ✅ and exit 0 when the claim holds, ❌ and the reason and
-# exit 1 when it does not. Exit 2 is a usage error.
+# exit 1 when it does not. Exit 2 is a usage error. Exit 3 is a failed gh read
+# (rate limit, auth, network or 5xx, rather than a missing PR, issue or commit).
 #
 # Called on demand by the skills that take in subagent results, not from a
 # hook: most subagents never claim a PR, and a hook would have to guess the
@@ -129,9 +130,44 @@ fail() {
   exit 1
 }
 
-# First line of a command's stderr, for a reason that fits on the one line.
+read_fail() {
+  hook_log_decision "verify-claim" "${CLAIM:-unknown}" "error" "read_error" "${VERIFY_CLAIM_START_MS:-0}" 2>/dev/null || true
+  echo "❌ $*"
+  exit 3
+}
+
+# First non-empty line of a command's stderr, for a reason that fits on the one line.
 first_line() {
-  head -n 1 <<<"$1"
+  awk 'NF { sub(/\r$/, ""); print; exit }' <<<"$1"
+}
+
+# Runs $GH_BIN with args, leaving stdout in GH_OUT, full stderr in GH_ERR and
+# the first non-empty stderr line in GH_REASON. Returns gh's exit status.
+gh_read() {
+  local err rc=0
+  err=$(mktemp)
+  GH_OUT=$("$GH_BIN" "$@" 2>"$err") || rc=$?
+  GH_ERR=$(cat "$err")
+  GH_REASON=$(first_line "$GH_ERR")
+  rm -f "$err"
+  return "$rc"
+}
+
+# True when gh's stderr confirms the resource is missing rather than a refused
+# or broken read (rate limit, auth, 5xx, network or empty stderr).
+is_gh_not_found() {
+  grep -qiE 'no pull requests? found|could not resolve to (a pullrequest|an issue)|no commit found for sha|http 404|^gh: not found' <<<"$1"
+}
+
+# Reports a failed gh read: exit 1 when gh confirmed the resource is missing,
+# exit 3 when the read itself failed.
+fail_or_read_fail() {
+  local prefix="$1" missing_msg="$2" read_msg="$3"
+  local suffix="${GH_REASON:+ ($GH_REASON)}"
+  if is_gh_not_found "$GH_ERR"; then
+    fail "${prefix}: ${missing_msg}${suffix}"
+  fi
+  read_fail "${prefix}: ${read_msg}${suffix}"
 }
 
 REPO_ARGS=()
@@ -175,15 +211,10 @@ unparseable() {
 }
 
 claim_pr() {
-  local target="$1" view err number url head head_oid base slug ahead checks_json not_green total
-  err=$(mktemp)
-  if ! view=$("$GH_BIN" pr view "$target" "${REPO_ARGS[@]}" --json number,url,state,headRefName,headRefOid,baseRefName 2>"$err"); then
-    local reason
-    reason=$(first_line "$(cat "$err")")
-    rm -f "$err"
-    fail "pr ${target}: no pull request found${reason:+ ($reason)}"
-  fi
-  rm -f "$err"
+  local target="$1" view number url head head_oid base slug ahead checks_json not_green total
+  gh_read pr view "$target" "${REPO_ARGS[@]}" --json number,url,state,headRefName,headRefOid,baseRefName \
+    || fail_or_read_fail "pr ${target}" "no pull request found" "could not read pull request"
+  view="$GH_OUT"
   number=$(jq -r '.number' <<<"$view")
   url=$(jq -r '.url' <<<"$view")
   head=$(jq -r '.headRefName' <<<"$view")
@@ -191,21 +222,23 @@ claim_pr() {
   base=$(jq -r '.baseRefName' <<<"$view")
   slug=$(sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#' <<<"$url")
 
-  ahead=$("$GH_BIN" api "repos/${slug}/compare/${base}...${head_oid}" 2>/dev/null | jq -r '.ahead_by // empty' 2>/dev/null)
+  gh_read api "repos/${slug}/compare/${base}...${head_oid}" \
+    || fail_or_read_fail "pr #${number}" "could not compare ${head} with ${base}" "could not compare ${head} with ${base}"
+  ahead=$(jq -r '.ahead_by // empty' 2>/dev/null <<<"$GH_OUT")
   [[ "$ahead" =~ ^[0-9]+$ ]] || fail "pr #${number}: could not compare ${head} with ${base}"
   [ "$ahead" -gt 0 ] || fail "pr #${number}: ${head} has no commits ahead of ${base}"
 
   # gh exits non-zero when a check failed (1) or is pending (8) but still
   # prints the JSON, so the output is judged, not the exit status.
-  err=$(mktemp)
-  checks_json=$("$GH_BIN" pr checks "$number" --repo "$slug" --json name,bucket 2>"$err")
+  gh_read pr checks "$number" --repo "$slug" --json name,bucket || true
+  checks_json="$GH_OUT"
   if ! jq -e 'type == "array" and length > 0' >/dev/null 2>&1 <<<"$checks_json"; then
-    local reason
-    reason=$(first_line "$(cat "$err")")
-    rm -f "$err"
-    fail "pr #${number}: no checks reported${reason:+ ($reason)}"
+    if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$checks_json" \
+      || grep -qi 'no checks reported' <<<"$GH_ERR"; then
+      fail "pr #${number}: no checks reported${GH_REASON:+ ($GH_REASON)}"
+    fi
+    read_fail "pr #${number}: could not read checks${GH_REASON:+ ($GH_REASON)}"
   fi
-  rm -f "$err"
   not_green=$(jq -r '[.[] | select(.bucket != "pass") | "\(.name) (\(.bucket))"] | join(", ")' <<<"$checks_json")
   [ -z "$not_green" ] || fail "pr #${number}: check(s) not green: ${not_green}"
   total=$(jq 'length' <<<"$checks_json")
@@ -214,8 +247,9 @@ claim_pr() {
 
 claim_merged() {
   local target="$1" view state merged_at number
-  view=$("$GH_BIN" pr view "$target" "${REPO_ARGS[@]}" --json number,state,mergedAt 2>/dev/null) \
-    || fail "merged ${target}: no pull request found"
+  gh_read pr view "$target" "${REPO_ARGS[@]}" --json number,state,mergedAt \
+    || fail_or_read_fail "merged ${target}" "no pull request found" "could not read pull request"
+  view="$GH_OUT"
   number=$(jq -r '.number' <<<"$view")
   state=$(jq -r '.state' <<<"$view")
   merged_at=$(jq -r '.mergedAt // empty' <<<"$view")
@@ -355,8 +389,9 @@ RESOLUTION_COMMENT='(^|\n)\s*(#+\s*|\*\*)?Resolution\b'
 
 claim_resolution() {
   local target="$1" view number state
-  view=$("$GH_BIN" issue view "$target" "${REPO_ARGS[@]}" --json number,state,comments 2>/dev/null) \
-    || fail "resolution ${target}: no issue found"
+  gh_read issue view "$target" "${REPO_ARGS[@]}" --json number,state,comments \
+    || fail_or_read_fail "resolution ${target}" "no issue found" "could not read issue"
+  view="$GH_OUT"
   number=$(jq -r '.number' <<<"$view")
   state=$(jq -r '.state' <<<"$view")
   [ "$state" = "OPEN" ] || fail "resolution #${number}: state is ${state}, a worker leaves the issue open for the orchestrator"
@@ -367,8 +402,9 @@ claim_resolution() {
 
 claim_closed() {
   local target="$1" view number state
-  view=$("$GH_BIN" issue view "$target" "${REPO_ARGS[@]}" --json number,state,comments 2>/dev/null) \
-    || fail "closed ${target}: no issue found"
+  gh_read issue view "$target" "${REPO_ARGS[@]}" --json number,state,comments \
+    || fail_or_read_fail "closed ${target}" "no issue found" "could not read issue"
+  view="$GH_OUT"
   number=$(jq -r '.number' <<<"$view")
   state=$(jq -r '.state' <<<"$view")
   [ "$state" = "CLOSED" ] || fail "closed #${number}: state is ${state}"
@@ -393,12 +429,20 @@ claim_pushed() {
 
   # The runs lookup compares head_sha exactly, so a short SHA never matches.
   if [ "${#sha}" -lt 40 ]; then
-    sha=$("$GH_BIN" api "repos/${slug}/commits/${sha}" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null)
+    gh_read api "repos/${slug}/commits/${sha}" \
+      || fail_or_read_fail "pushed ${slug}@${short}" \
+        "could not resolve the SHA in ${slug} to a full commit SHA" \
+        "could not resolve the SHA in ${slug} to a full commit SHA"
+    sha=$(jq -r '.sha // empty' 2>/dev/null <<<"$GH_OUT")
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] \
       || fail "pushed ${slug}@${short}: could not resolve the SHA in ${slug} to a full commit SHA"
   fi
 
-  compare_json=$("$GH_BIN" api "repos/${slug}/compare/${sha}...main" 2>/dev/null)
+  gh_read api "repos/${slug}/compare/${sha}...main" \
+    || fail_or_read_fail "pushed ${slug}@${short}" \
+      "could not compare with main (is the SHA pushed to ${slug}?)" \
+      "could not compare with main"
+  compare_json="$GH_OUT"
   if ! jq -e 'type == "object" and has("status")' >/dev/null 2>&1 <<<"$compare_json"; then
     fail "pushed ${slug}@${short}: could not compare with main (is the SHA pushed to ${slug}?)"
   fi
@@ -413,12 +457,22 @@ claim_pushed() {
   [ "$returned" -ge "$total" ] \
     || fail "pushed ${slug}@${short}: could not read all ${total} commits after it (the API returned ${returned}), so a revert can't be ruled out"
 
-  runs_json=$("$GH_BIN" api "repos/${slug}/actions/runs?head_sha=${sha}&event=push&per_page=100" 2>/dev/null)
+  gh_read api "repos/${slug}/actions/runs?head_sha=${sha}&event=push&per_page=100" \
+    || fail_or_read_fail "pushed ${slug}@${short}" \
+      "could not read the workflow runs" \
+      "could not read the workflow runs"
+  runs_json="$GH_OUT"
   jq -e 'type == "object" and (.workflow_runs | type == "array")' >/dev/null 2>&1 <<<"$runs_json" \
     || fail "pushed ${slug}@${short}: could not read the workflow runs"
   run_count=$(jq '.workflow_runs | length' <<<"$runs_json")
   if [ "$run_count" -eq 0 ]; then
-    message=$("$GH_BIN" api "repos/${slug}/commits/${sha}" 2>/dev/null | jq -r '.commit.message // empty' 2>/dev/null)
+    if gh_read api "repos/${slug}/commits/${sha}"; then
+      message=$(jq -r '.commit.message // empty' 2>/dev/null <<<"$GH_OUT")
+    elif is_gh_not_found "$GH_ERR"; then
+      message=""
+    else
+      read_fail "pushed ${slug}@${short}: could not read commit message${GH_REASON:+ ($GH_REASON)}"
+    fi
     if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks: *true' <<<"$message"; then
       fail "pushed ${slug}@${short}: no push-triggered run: the commit message carries the skip-CI marker, so CI never ran on it"
     fi

@@ -119,8 +119,11 @@ checks() {
 reset_stub() {
   rm -f "$STUB"/pr-view "$STUB"/pr-view.err "$STUB"/pr-view.rc \
     "$STUB"/pr-checks "$STUB"/pr-checks.err "$STUB"/pr-checks.rc \
-    "$STUB"/compare "$STUB"/compare.rc "$STUB"/runs "$STUB"/commit \
-    "$STUB"/issue-view "$STUB"/gh-calls.txt
+    "$STUB"/compare "$STUB"/compare.err "$STUB"/compare.rc \
+    "$STUB"/runs "$STUB"/runs.err "$STUB"/runs.rc \
+    "$STUB"/commit "$STUB"/commit.err "$STUB"/commit.rc \
+    "$STUB"/issue-view "$STUB"/issue-view.err "$STUB"/issue-view.rc \
+    "$STUB"/gh-calls.txt
 }
 
 # Builds a local git repo with one commit, whose package.json has the given
@@ -188,9 +191,39 @@ add_python_suite() {
   printf 'no pull requests found for branch "feature/y"' >"$STUB/pr-view.err"
   echo 1 >"$STUB/pr-view.rc"
   run bash "$SCRIPT" pr feature/y
-  [ "$status" -ne 0 ]
-  [[ "$output" == "❌ pr feature/y: no pull request found"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "❌ pr feature/y: no pull request found (no pull requests found for branch \"feature/y\")" ]]
   [ "$(wc -l <<<"$output")" -eq 1 ]
+}
+
+@test "pr: a refused gh read exits 3 and reports the first stderr line" {
+  printf 'GraphQL: API rate limit already exceeded\nsecond line ignored\n' >"$STUB/pr-view.err"
+  echo 1 >"$STUB/pr-view.rc"
+  run bash "$SCRIPT" pr 7
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ pr 7: could not read pull request (GraphQL: API rate limit already exceeded)" ]]
+  [[ "$output" != *"no pull request found"* ]]
+  [ "$(wc -l <<<"$output")" -eq 1 ]
+
+  # A refused compare read exits 3 with the stderr line too.
+  reset_stub
+  open_pr
+  printf 'gh: API rate limit exceeded (HTTP 403)\n' >"$STUB/compare.err"
+  echo 1 >"$STUB/compare.rc"
+  run bash "$SCRIPT" pr 7
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ pr #7: could not compare feature/x with main (gh: API rate limit exceeded (HTTP 403))" ]]
+
+  # A refused pr checks read exits 3 instead of claiming no checks were reported.
+  reset_stub
+  open_pr
+  ahead_by 1
+  printf 'GraphQL: API rate limit already exceeded\n' >"$STUB/pr-checks.err"
+  echo 1 >"$STUB/pr-checks.rc"
+  run bash "$SCRIPT" pr 7
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ pr #7: could not read checks (GraphQL: API rate limit already exceeded)" ]]
+  [[ "$output" != *"no checks reported"* ]]
 }
 
 @test "pr: fails when the branch has no commits ahead of its base" {
@@ -269,6 +302,24 @@ add_python_suite() {
   run bash "$SCRIPT" merged 7
   [ "$status" -ne 0 ]
   [[ "$output" == *"state is CLOSED, not MERGED"* ]]
+}
+
+@test "merged: a refused gh read exits 3 with the first stderr line, missing PR exits 1 with stderr" {
+  printf 'GraphQL: API rate limit already exceeded\ntry again later\n' >"$STUB/pr-view.err"
+  echo 1 >"$STUB/pr-view.rc"
+  run bash "$SCRIPT" merged o/r#7
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ merged 7: could not read pull request (GraphQL: API rate limit already exceeded)" ]]
+  [[ "$output" != *"no pull request found"* ]]
+  [ "$(wc -l <<<"$output")" -eq 1 ]
+
+  # A genuine missing PR still reports not found and appends gh's first stderr line.
+  reset_stub
+  printf 'GraphQL: Could not resolve to a PullRequest with the number of 7.\n' >"$STUB/pr-view.err"
+  echo 1 >"$STUB/pr-view.rc"
+  run bash "$SCRIPT" merged o/r#7
+  [ "$status" -eq 1 ]
+  [[ "$output" == "❌ merged 7: no pull request found (GraphQL: Could not resolve to a PullRequest with the number of 7.)" ]]
 }
 
 # --- tests ------------------------------------------------------------------
@@ -591,6 +642,23 @@ add_python_suite() {
   [[ "$output" == "❌ closed #5: closed without a Resolution comment" ]]
 }
 
+@test "closed: a refused gh read exits 3 with the first stderr line, missing issue exits 1 with stderr" {
+  printf 'GraphQL: API rate limit already exceeded\n' >"$STUB/issue-view.err"
+  echo 1 >"$STUB/issue-view.rc"
+  run bash "$SCRIPT" closed 5
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ closed 5: could not read issue (GraphQL: API rate limit already exceeded)" ]]
+  [[ "$output" != *"no issue found"* ]]
+  [ "$(wc -l <<<"$output")" -eq 1 ]
+
+  reset_stub
+  printf 'GraphQL: Could not resolve to an issue or pull request with the number of 5.\n' >"$STUB/issue-view.err"
+  echo 1 >"$STUB/issue-view.rc"
+  run bash "$SCRIPT" closed 5
+  [ "$status" -eq 1 ]
+  [[ "$output" == "❌ closed 5: no issue found (GraphQL: Could not resolve to an issue or pull request with the number of 5.)" ]]
+}
+
 # --- resolution -------------------------------------------------------------
 # A slot worker leaves its issue open with a Resolution comment; the orchestrator
 # closes it after verifying. `resolution` is the worker's
@@ -619,12 +687,30 @@ add_python_suite() {
   [ "$status" -eq 1 ]
   [[ "$output" == "❌ resolution #5: no Resolution comment on the issue" ]]
 
-  # An unreadable issue fails.
+  # A missing issue fails with exit 1 and gh's stderr line.
   rm "$STUB/issue-view"
+  printf 'GraphQL: Could not resolve to an issue or pull request with the number of 5.\n' >"$STUB/issue-view.err"
   echo 1 >"$STUB/issue-view.rc"
   run bash "$SCRIPT" resolution 5
   [ "$status" -eq 1 ]
-  [[ "$output" == "❌ resolution 5: no issue found" ]]
+  [[ "$output" == "❌ resolution 5: no issue found (GraphQL: Could not resolve to an issue or pull request with the number of 5.)" ]]
+}
+
+@test "resolution: a refused gh read exits 3 with the first stderr line" {
+  printf 'GraphQL: API rate limit already exceeded\ndetails\n' >"$STUB/issue-view.err"
+  echo 1 >"$STUB/issue-view.rc"
+  run bash "$SCRIPT" resolution o/r#5
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ resolution 5: could not read issue (GraphQL: API rate limit already exceeded)" ]]
+  [[ "$output" != *"no issue found"* ]]
+  [ "$(wc -l <<<"$output")" -eq 1 ]
+
+  # A failed gh read with no stderr still exits 3 instead of claiming no issue found.
+  reset_stub
+  echo 1 >"$STUB/issue-view.rc"
+  run bash "$SCRIPT" resolution 5
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ resolution 5: could not read issue" ]]
 }
 
 @test "resolution: takes owner/repo#N and rejects an unparseable target" {
@@ -695,18 +781,45 @@ runs() {
 @test "pushed: a short SHA that cannot be resolved fails clearly" {
   main_after '[]'
   runs '{"total_count":1,"workflow_runs":[{"name":"CI","status":"completed","conclusion":"success"}]}'
+  printf 'gh: No commit found for SHA: %s (HTTP 422)\n' "${SHA:0:10}" >"$STUB/commit.err"
   echo 1 >"$STUB/commit.rc"
   run bash "$SCRIPT" pushed "o/r@${SHA:0:10}"
   [ "$status" -eq 1 ]
-  [[ "$output" == "❌ pushed o/r@0123456789: could not resolve the SHA in o/r to a full commit SHA" ]]
+  [[ "$output" == "❌ pushed o/r@0123456789: could not resolve the SHA in o/r to a full commit SHA (gh: No commit found for SHA: 0123456789 (HTTP 422))" ]]
   ! grep -q "compare/" "$STUB/gh-calls.txt"
 
   # An answer that is not a full SHA is no resolution either.
-  rm -f "$STUB/commit.rc"
+  rm -f "$STUB/commit.rc" "$STUB/commit.err"
   printf '{"message":"Not Found"}' >"$STUB/commit"
   run bash "$SCRIPT" pushed "o/r@${SHA:0:10}"
   [ "$status" -eq 1 ]
   [[ "$output" == "❌ pushed o/r@0123456789: could not resolve the SHA in o/r to a full commit SHA" ]]
+}
+
+@test "pushed: refused gh reads exit 3 and append the first stderr line" {
+  # Refused short-SHA lookup.
+  printf 'gh: API rate limit exceeded (HTTP 403)\n' >"$STUB/commit.err"
+  echo 1 >"$STUB/commit.rc"
+  run bash "$SCRIPT" pushed "o/r@${SHA:0:10}"
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ pushed o/r@0123456789: could not resolve the SHA in o/r to a full commit SHA (gh: API rate limit exceeded (HTTP 403))" ]]
+
+  # Refused compare read.
+  reset_stub
+  printf 'gh: API rate limit exceeded (HTTP 403)\n' >"$STUB/compare.err"
+  echo 1 >"$STUB/compare.rc"
+  run bash "$SCRIPT" pushed "o/r@$SHA"
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ pushed o/r@0123456789ab: could not compare with main (gh: API rate limit exceeded (HTTP 403))" ]]
+
+  # Refused workflow runs read.
+  reset_stub
+  main_after '[]'
+  printf 'gh: API rate limit exceeded (HTTP 403)\n' >"$STUB/runs.err"
+  echo 1 >"$STUB/runs.rc"
+  run bash "$SCRIPT" pushed "o/r@$SHA"
+  [ "$status" -eq 3 ]
+  [[ "$output" == "❌ pushed o/r@0123456789ab: could not read the workflow runs (gh: API rate limit exceeded (HTTP 403))" ]]
 }
 
 @test "pushed: the SHA being main's own head passes" {
@@ -729,12 +842,13 @@ runs() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"not an ancestor of main (compare says behind)"* ]]
 
-  # An unknown SHA: the compare call itself fails.
+  # An unknown SHA: the compare call itself returns 404.
   rm -f "$STUB/compare"
+  printf 'gh: Not Found (HTTP 404)\n' >"$STUB/compare.err"
   echo 1 >"$STUB/compare.rc"
   run bash "$SCRIPT" pushed "o/r@$SHA"
   [ "$status" -eq 1 ]
-  [[ "$output" == "❌ pushed o/r@0123456789ab: could not compare with main"* ]]
+  [[ "$output" == "❌ pushed o/r@0123456789ab: could not compare with main"*"(gh: Not Found (HTTP 404))" ]]
 }
 
 @test "pushed: a red run fails and is named" {
