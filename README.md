@@ -15,7 +15,7 @@ They were cut out of the author's agent configuration repo, where they run on ev
 | `hooks/merge-gate.py` | shell | `gh pr merge` without `--rebase`, on a head with a failing, running or missing check, with `--admin` or `--auto`; and a force-push to `main` or `deploy`. [Why](docs/instructions/merge-gate.md). |
 | `hooks/issue-close-guard.py` | shell, MCP | A worker closing an issue, or writing a closing keyword into a commit, PR title or PR body. |
 | `hooks/one-repo-guard.py` | shell | A worker's `git commit` or `git push` in any repo but its own. |
-| `hooks/secret-shape-guard.py` | shell, read | Commands that print a secret: `env`, `printenv`, `cat .env`, `bw get`, `curl -u user:password`. |
+| `hooks/secret-shape-guard.py` | shell, read | Commands that print a secret: `env`, `printenv`, `cat .env`, `bw get`, `curl -u user:password`, `bws` values printed or passed with `--access-token`, `cat ~/.bws_token`, bare `private-value.sh KEY`, `bws run -- printenv`. |
 | `hooks/body-scan-guard.py` | MCP | An issue or PR title or body, or a comment, that the scrub scan rejects (T3 Code's issue and PR tools). |
 | `hooks/email-send-guard.py` | MCP | Sending or replying to email without asking first. |
 | `hooks/agy-hook-adapter.py`, `hooks/agy-permissions-guard.py` | Antigravity | The adapter runs the guards above under Antigravity's `hooks.json`; the permissions guard ports the `deny` and `ask` rules. |

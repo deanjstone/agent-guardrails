@@ -12,6 +12,13 @@ there:
   cat/head/tail/grep .env a .env file's values to stdout (and the Read tool)
   bw get / bws secret     a vault value printed to the terminal, not captured
   bw list items           every match, decrypted
+  bws secret list|get | jq on .value     a Secrets Manager value printed
+  bws secret create|edit without -o none  the stored secret echoed back
+  bws secret create|edit with a literal value   the value in the transcript
+  bws ... --access-token  the token on the command line
+  cat ~/.bws_token, ~/.bw_master         a Bitwarden token file printed
+  private-value.sh KEY    a value printed, not captured
+  bws run -- printenv     every injected secret printed
   env, printenv, export -p, declare -p   the whole environment
 
 A literal curl credential is matched in the whole command text, heredoc bodies
@@ -55,6 +62,15 @@ BW_LIST_ITEMS = re.compile(r"\bbw\s+list\s+items\b")
 VAULT_READ = re.compile(r"\b(?:bw\s+get\s+(?:password|item|notes|totp)|bws\s+secret\s+(?:get|list))\b")
 SEGMENT_END = re.compile(r"&&|\|\||;|\n")
 ENV_DUMP = re.compile(r"^(?:env|printenv|export\s+-p|export|declare\s+-[px]|typeset\s+-[px]|set)$")
+BWS_VALUE_PRINT = re.compile(r"\bbws\s+secret\s+(?:list|get)\b[^\n;&]*?\|\s*jq\b[^\n;&]*\.value\b")
+BWS_WRITE_UNSILENCED = re.compile(r"\bbws\s+secret\s+(?:create|edit)\b(?![^\n;|&]*(?:-o|--output)\s*none\b)")
+BWS_LITERAL_VALUE = re.compile(r"\bbws\s+secret\s+(?:create\s+\S+\s+|edit\b[^\n;|&]*?--value\s+)(?![\"']?\$)\S")
+BWS_ACCESS_TOKEN_FLAG = re.compile(r"\bbws\b[^\n;|&]*--access-token\b")
+BWS_RUN_ENV_DUMP = re.compile(r"\bbws\s+run\b[^\n;|&]*?--\s*(?:env|printenv|set|export\s+-p)(?=$|[\s;|&)'\"])")
+TOKEN_FILE_READER = re.compile(
+    r"(?:^|[\s;|&(])(?:cat|head|tail|less|more|bat|nl|tac|strings|xxd|od)\b[^\n;|&]*?\s(?:\S*/)?\.(?:bws_token|bw_master)(?=$|[\s;|&)'\"])"
+)
+PRIVATE_VALUE_CALL = re.compile(r"(?:^|(?<=[\s;|&(/]))private-value\.sh\s+[A-Za-z_]")
 
 # <<WORD, <<-WORD, <<'WORD', <<"WORD" -- but not the <<< here-string (as in worktree-policy.py).
 HEREDOC = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
@@ -262,6 +278,22 @@ def shape_reason(command):
     for match in VAULT_READ.finditer(command):
         if printed_to_terminal(command, match.start()):
             return ("vault_read", "this prints a vault value to the transcript. Capture it (X=$(bw get ...)) or pipe it straight into its consumer, and print only non-secret output.")
+    if BWS_VALUE_PRINT.search(command):
+        return ("bws_value_print", "this prints a Secrets Manager value: `jq` on `.value` of a bws list or get. Filter on `.key` or pipe the value straight into its consumer.")
+    if BWS_WRITE_UNSILENCED.search(command):
+        return ("bws_write_output", "`bws secret create` and `edit` echo the stored secret unless `-o none` is set. Add `-o none`.")
+    if BWS_LITERAL_VALUE.search(command):
+        return ("bws_literal_value", "a literal value on `bws secret create` or `--value` sits in the transcript. Read it into a variable first, e.g. `\"$VALUE\"`.")
+    if BWS_ACCESS_TOKEN_FLAG.search(command):
+        return ("bws_access_token_flag", "`--access-token` puts the Secrets Manager token on the command line. Export BWS_ACCESS_TOKEN and let bws read it.")
+    if BWS_RUN_ENV_DUMP.search(command):
+        return ("bws_run_env_dump", "`bws run -- printenv` (or env) prints every injected secret. Run the real command under `bws run` instead.")
+    for match in TOKEN_FILE_READER.finditer(command):
+        if printed_to_terminal(command, match.start()):
+            return ("token_file_read", "this prints a Bitwarden token file to the transcript. Capture it inside the command that needs it: `X=$(cat ~/.bws_token)`.")
+    for match in PRIVATE_VALUE_CALL.finditer(command):
+        if printed_to_terminal(command, match.start()):
+            return ("private_value_print", "`private-value.sh KEY` prints the value to the transcript. Capture it: `X=$(scripts/private-value.sh KEY)`.")
     for segment in re.split(r"&&|\|\||;|\||\n", command):
         if ENV_DUMP.match(segment.strip()):
             return ("env_dump", "this dumps the environment, secrets included. Test one variable with `[ -n \"${NAME:-}\" ] && echo set`.")
