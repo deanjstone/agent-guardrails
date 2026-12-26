@@ -137,6 +137,15 @@ EOF"
   blocked
 }
 
+@test "a closing keyword before a markdown issue link is blocked" {
+  guard "git commit -m 'fix: thing ${KW_CLOSES} [#12](https://github.com/acme/widgets/issues/12)'"
+  blocked
+  guard "git commit -m 'fix: thing ${KW_FIXES} [acme/widgets#12](https://github.com/acme/widgets/issues/12)'"
+  blocked
+  guard "git commit -m 'fix: thing [Refs](https://github.com/acme/widgets/issues/12)'"
+  allowed
+}
+
 @test "a heredoc commit message with a closing keyword is blocked" {
   guard "git commit -m \"\$(cat <<'EOF'
 fix: thing

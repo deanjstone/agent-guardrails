@@ -72,6 +72,7 @@ REOPEN_STATES = frozenset({"open", "reopen", "reopened"})
 
 CLOSING_KEYWORD = re.compile(
     r"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
+    r"(?:\[[^\]\n]*\]\()?"
     r"(?:https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|(?:[\w.-]+/[\w.-]+)?#\d+)",
     re.IGNORECASE,
 )
