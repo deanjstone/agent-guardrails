@@ -445,6 +445,12 @@ def check_git(args, cwd):
         detaches_to_deploy = targets == [DEPLOY_REF] and "--detach" in rest
         if creates or len(targets) != 1 or "--" in rest or not (targets[0] in DEFAULT_BRANCHES or detaches_to_deploy):
             block_primary_write(primary, f"git {subcommand} off the default branch in a primary checkout")
+        if targets[0] in DEFAULT_BRANCHES and not promoted(primary, targets[0]):
+            block_primary_write(
+                primary,
+                f"git {subcommand} {targets[0]} in a primary checkout: {targets[0]} holds commits "
+                f"{DEPLOY_REF} lacks, so switching would put unpromoted config live",
+            )
     if subcommand in {"branch", "tag"}:
         write_flags = BRANCH_WRITE_FLAGS if subcommand == "branch" else TAG_WRITE_FLAGS
         creates = positional(rest) and not LISTING_FLAGS.intersection(rest)
@@ -455,6 +461,12 @@ def check_git(args, cwd):
         action = rest[0] if rest else ("list" if subcommand == "notes" else "push")
         if action not in READ_ONLY_SUBCOMMANDS[subcommand]:
             block_primary_write(primary, f"git {subcommand} {action} in a primary checkout")
+
+
+def promoted(primary, branch):
+    """True when origin/deploy holds every commit on branch. A missing ref fails closed."""
+    result = git("rev-list", "--count", f"{DEPLOY_REF}..{branch}", cwd=primary)
+    return result.returncode == 0 and result.stdout.strip() == "0"
 
 
 def check_worktree_add(args, directory):

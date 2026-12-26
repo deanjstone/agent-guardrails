@@ -101,10 +101,38 @@ want_bash() {
 }
 
 @test "guard: git reads, pull --ff-only, switching back to main and worktree commits are allowed" {
+  git -C "$PRIMARY" update-ref refs/remotes/origin/deploy main
+  git -C "$PRIMARY" branch master main
   want_bash 0 "$PRIMARY" "git fetch --prune && git status -sb && git log -3 --oneline && git pull --ff-only"
   want_bash 0 "$PRIMARY" "git switch main"
   want_bash 0 "$PRIMARY" "git checkout master"
   want_bash 0 "$WORKTREES/demo/existing" "git add -A && git commit -m x && git push"
+}
+
+@test "guard: switching to main is blocked while main holds commits origin/deploy lacks" {
+  git -C "$PRIMARY" update-ref refs/remotes/origin/deploy HEAD
+  echo unpromoted > "$PRIMARY/CONFIG.md"
+  git -C "$PRIMARY" add CONFIG.md
+  git -C "$PRIMARY" commit -q -m "unpromoted config"
+  git -C "$PRIMARY" switch -q --detach origin/deploy
+  want_bash 2 "$PRIMARY" "git switch main"
+  want_bash 2 "$PRIMARY" "git checkout master"
+  want_bash 2 "$PRIMARY" "git checkout -q main"
+  [[ "$output" == *"origin/deploy lacks"* ]]
+}
+
+@test "guard: switching to main is allowed once origin/deploy holds everything on main" {
+  echo promoted > "$PRIMARY/CONFIG.md"
+  git -C "$PRIMARY" add CONFIG.md
+  git -C "$PRIMARY" commit -q -m "promoted config"
+  git -C "$PRIMARY" update-ref refs/remotes/origin/deploy main
+  git -C "$PRIMARY" switch -q --detach origin/deploy
+  want_bash 0 "$PRIMARY" "git switch main"
+}
+
+@test "guard: switching to main fails closed when origin/deploy is missing" {
+  git -C "$PRIMARY" update-ref -d refs/remotes/origin/deploy 2>/dev/null || true
+  want_bash 2 "$PRIMARY" "git switch main"
 }
 
 @test "guard: a primary may be detached at origin/deploy and nowhere else" {

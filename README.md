@@ -10,7 +10,7 @@ They were cut out of the author's agent configuration repo, where they run on ev
 
 | Guard | Event | What it stops |
 |---|---|---|
-| `hooks/worktree-policy.py` | write or shell | Edits and git commands that change a deploy copy under `~/repos`. Work happens in a worktree under `~/.t3/worktrees/<repo>/`. |
+| `hooks/worktree-policy.py` | write or shell | Edits and git commands that change a deploy copy under `~/repos`. A deploy copy may switch to `main` only when `origin/deploy` holds every commit on `main` (fails closed if `origin/deploy` is missing). Work happens in a worktree under `~/.t3/worktrees/<repo>/`. |
 | `hooks/deploy-gate.py` | shell, edit, MCP | Anything that changes production (a push to `deploy`, `promote`, `deploy.sh`, `wrangler`, `supabase`, production SQL) unless a person approves that exact command. Install it as a read-only copy with `scripts/install-deploy-gate.sh`; see [Install the deploy gate](#install-the-deploy-gate). |
 | `hooks/merge-gate.py` | shell | `gh pr merge` without `--rebase`, on a head with a failing, running or missing check, with `--admin` or `--auto`; and a force-push to `main` or `deploy`. [Why](docs/instructions/merge-gate.md). |
 | `hooks/issue-close-guard.py` | shell, MCP | A worker closing an issue, or writing a closing keyword into a commit, PR title or PR body. |
