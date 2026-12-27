@@ -331,3 +331,55 @@ approved_thread_id() {
     --report-format json --report-path "$REPORT" --exit-code 0
   [ "$(jq -r '.[].RuleID' "$REPORT")" = "personal-email" ]
 }
+
+# ---- kinds a publish cut had to remove by hand ----------------------------------------------
+
+@test "a machine name in a UNC path is a finding" {
+  local bs='\'
+  put notes/backup.md "copy from ${bs}${bs}EXAMPLE-PC${bs}SHARE${bs}run.txt"
+  [ "$(rules)" = "machine-name" ]
+}
+
+@test "a machine name with a local mDNS suffix in text is a finding" {
+  local dot="."
+  put notes/ssh.md "reach example-box${dot}local over ssh"
+  [ "$(rules)" = "machine-name" ]
+}
+
+@test "a household tariff value named with its supplier is a finding" {
+  local key="Sup"
+  key+="plier"
+  put docs/billing.md "${key}: Example Energy, tariff EX-Plan 31.2c/kWh"
+  [ "$(rules)" = "household-tariff" ]
+}
+
+@test "a tariff rate with no supplier named is not a finding" {
+  put docs/rates.md "tariff rate 31.2c/kWh for the example plan"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a street address in a test fixture is a finding" {
+  put tests/fixtures/site.json '{"address": "12 Example Street"}'
+  [ "$(rules)" = "fixture-street-address" ]
+}
+
+@test "the same street address outside a fixture is not this finding" {
+  put docs/site.md "12 Example Street"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a quoted owner passage in a decision record is a finding" {
+  local quote='"keep the cut scanner strict for every repo"'
+  put docs/decisions/0001-scanner.md "Owner said: ${quote}"
+  [ "$(rules)" = "owner-quote-decision" ]
+}
+
+@test "a bare issue ref in a comment is a finding" {
+  put scripts/scan.sh "# see also #35 for the scanner"
+  [ "$(rules)" = "bare-issue-ref-comment" ]
+}
+
+@test "a qualified issue ref in a comment is not a finding" {
+  put scripts/scan.sh "# see also agent-guardrails#35 for the scanner"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
