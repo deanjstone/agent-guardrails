@@ -170,6 +170,33 @@ description = "The one T3 worker thread id the owner approved (15 Dec 2026): a t
 regexTarget = "line"
 regexes = ['''mcp:launch:5580c10ae4188421f258dcf7ad47276653d77705da38fb178bd2ee0da66a1ff0\b''']
 
+[[rules]]
+id = "machine-name"
+description = "A machine name in a UNC path (two backslashes, a host, a backslash) or a local mDNS name (host.local)"
+regex = '''\\\\[A-Za-z][A-Za-z0-9-]{1,30}\\|(?:^|[^.A-Za-z0-9_-])[a-z][a-z0-9-]{1,30}\.local(?:[^.A-Za-z0-9_-]|$)'''
+
+[[rules]]
+id = "household-tariff"
+description = "A household tariff named with its supplier or retailer, on a line that also carries a number (the value)"
+regex = '''(?i)\b(?:supplier|retailer|provider)\b[^\n]{0,60}\btariffs?\b[^\n]*\d'''
+
+[[rules]]
+id = "fixture-street-address"
+description = "A street address (house number, name, street type) in a test fixture, sample or mock"
+path = '''(?i)(?:^|/)(?:_*fixtures?_*|testdata|test-data|samples?|mocks?)/'''
+regex = '''\b[0-9]{1,4} [A-Z][a-z]+ (?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Crescent|Court|Ct|Place|Lane|Terrace)\b'''
+
+[[rules]]
+id = "owner-quote-decision"
+description = "A quoted owner passage in a decision record (owner said or wrote, then a quoted sentence)"
+path = '''(?:^|/)(?:docs/)?(?:decisions|adr)/'''
+regex = '''(?i)\bowner\b[^\n]{0,40}\b(?:said|says|wrote|writes)\b[^\n]{0,20}"[^"\n]{8,}"'''
+
+[[rules]]
+id = "bare-issue-ref-comment"
+description = "A bare issue ref (#N with no owner/repo) in a comment line; a qualified ref (repo#N) is fine"
+regex = '''(?m)^[ \t]*(?://|--[ \t]|;|<!--|#[ \t])[^\n]*(?:^|[\s(])#[0-9]{1,6}\b'''
+
 # The default rules also read a package manager's lock file (integrity hashes look like keys).
 [[allowlists]]
 description = "A package manager's lock file"
