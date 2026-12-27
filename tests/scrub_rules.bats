@@ -100,6 +100,11 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
   [ -z "$(rules)" ] || { rules; return 1; }
 }
 
+@test "a 64-hex content hash in the memory sync's state file is not an id" {
+  put .claude/mcp-memory/context-reconcile-state.json "{\"memories\": {\"note.md\": \"$(hex 64)\"}}"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
 @test "the invented tailnet name is not a finding" {
   local dot="."
   put app.ts "const host = 'invented-tailnet${dot}ts${dot}net'"
@@ -157,6 +162,23 @@ uuid() { printf '%s-%s-%s-%s-%s' "$(hex 8)" "$(hex 4)" "$(hex 4)" "$(hex 4)" "$(
 @test "the skills-lock allowance is for one file: a 64-hex value in another file is still a finding" {
   put skills.json "{\"computedHash\": \"$(hex 64)\"}"
   [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the memory sync state-file allowance is one file and one length: a 64-hex value elsewhere, or a 32-hex or UUID id in the state file, is still a finding" {
+  put .claude/mcp-memory/other.json "{\"hash\": \"$(hex 64)\"}"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/.claude/mcp-memory/other.json"
+  put .claude/mcp-memory/context-reconcile-state.json "{\"memories\": {\"note.md\": \"$(hex 64)\"}, \"zone\": \"$(hex 32)\"}"
+  [ "$(rules)" = "cloudflare-id" ]
+  rm -f "$PLANT/.claude/mcp-memory/context-reconcile-state.json"
+  put .claude/mcp-memory/context-reconcile-state.json "{\"memories\": {\"note.md\": \"$(hex 64)\"}, \"database_id\": \"$(uuid)\"}"
+  [ "$(rules)" = "cloudflare-id" ]
+}
+
+@test "the memory sync state-file allowance is for hashes: an email in the state file is still a finding" {
+  local at="@" dot="."
+  put .claude/mcp-memory/context-reconcile-state.json "{\"hash\": \"$(hex 64)\", \"author\": \"owner${at}mail${dot}invalid-tld-example${dot}org\"}"
+  [ "$(rules)" = "personal-email" ]
 }
 
 @test "a tailnet name other than the invented one is still a finding" {

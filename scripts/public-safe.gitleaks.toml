@@ -140,6 +140,12 @@ paths = ['''(?:^|/)skills-lock\.json$''']
 regexes = ['''^[0-9a-f]{64}$''']
 
 [[rules.allowlists]]
+description = "A 64-hex SHA-256 body hash in the memory sync's state file: a checksum, not a key. That file and that length only; an email there is still caught, and 32-hex ids and UUIDs stay flagged"
+condition = "AND"
+paths = ['''(?:^|/)\.claude/mcp-memory/context-reconcile-state\.json$''']
+regexes = ['''^[0-9a-f]{64}$''']
+
+[[rules.allowlists]]
 description = "A content hash in a lock file (scripts/ci/release-scripts.lock, scripts/heavy-lock.lock, a package manager's lock): a checksum, not a Cloudflare id"
 paths = [
   '''\.lock$''',
