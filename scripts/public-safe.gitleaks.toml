@@ -170,6 +170,16 @@ description = "The one T3 worker thread id the owner approved (15 Dec 2026): a t
 regexTarget = "line"
 regexes = ['''mcp:launch:5580c10ae4188421f258dcf7ad47276653d77705da38fb178bd2ee0da66a1ff0\b''']
 
+[[rules]]
+id = "generic-api-key"
+description = "gitleaks' generic key rule, extended: a memory's name that holds a word such as token or key reads its body hash as a credential"
+
+[[rules.allowlists]]
+description = "A 64-hex SHA-256 body hash in the memory sync's state file, keyed by memory name: a checksum, not a key. That file and that length only; a value of any other shape there is still caught"
+condition = "AND"
+paths = ['''(?:^|/)\.claude/mcp-memory/context-reconcile-state\.json$''']
+regexes = ['''^[0-9a-f]{64}$''']
+
 # The default rules also read a package manager's lock file (integrity hashes look like keys).
 [[allowlists]]
 description = "A package manager's lock file"

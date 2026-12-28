@@ -331,3 +331,18 @@ approved_thread_id() {
     --report-format json --report-path "$REPORT" --exit-code 0
   [ "$(jq -r '.[].RuleID' "$REPORT")" = "personal-email" ]
 }
+
+@test "a 64-hex body hash in the memory state file is not a key when the memory name holds token or key" {
+  put .claude/mcp-memory/context-reconcile-state.json "{\"memories\": {\"api-token-rotation.md\": \"$(hex 64)\", \"signing-key-policy.md\": \"$(hex 64)\"}}"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a 64-hex value under a key-like name in another file is still caught" {
+  put docs/state.json "{\"memories\": {\"api-token-rotation.md\": \"$(hex 64)\"}}"
+  [ -n "$(rules)" ]
+}
+
+@test "a non-hex value in the memory state file under a token-like name is still caught" {
+  put .claude/mcp-memory/context-reconcile-state.json "{\"memories\": {\"api-token-rotation.md\": \"$(hex 63)g\"}}"
+  [ -n "$(rules)" ]
+}
