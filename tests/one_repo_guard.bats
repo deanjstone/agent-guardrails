@@ -82,6 +82,24 @@ SWEEP_OPEN='{"state":"OPEN","labels":[{"name":"sweep"},{"name":"wave:w1"}]}'
 
 # --- another repo -----------------------------------------------------------
 
+@test "a second clone of the same repo, by its origin, is the same repo" {
+  git -C "$HOME/repos/alpha" remote add origin https://github.com/deanjstone/alpha.git
+  make_repo "$HOME/clones/alpha"
+  git -C "$HOME/clones/alpha" remote add origin git@github.com:deanjstone/alpha.git
+  guard "git -C $HOME/clones/alpha commit -m x"
+  allowed
+  guard "git -C $HOME/clones/alpha push origin HEAD:main"
+  allowed
+}
+
+@test "a clone whose origin names another repo is still blocked" {
+  git -C "$HOME/repos/alpha" remote add origin https://github.com/deanjstone/alpha.git
+  make_repo "$HOME/clones/beta"
+  git -C "$HOME/clones/beta" remote add origin https://github.com/deanjstone/beta.git
+  guard "git -C $HOME/clones/beta commit -m x"
+  blocked
+}
+
 @test "git -C into another repo's primary or worktree is blocked, naming the rule" {
   guard "git -C $HOME/repos/beta commit -m x"
   blocked
