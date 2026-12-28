@@ -53,6 +53,8 @@ SWEEP_REFERENCE = re.compile(r"^([\w.-]+/[\w.-]+)[#:](\d+)$")
 BARE_SWEEP_HASH = re.compile(r"(\bARGUS_SWEEP=[\w.-]+/[\w.-]+)#(?=\d)")
 GH_TIMEOUT_SECONDS = 15
 GUARDED_SUBCOMMANDS = {"commit", "push"}
+# `https://host/owner/name(.git)`, `git@host:owner/name(.git)`, `ssh://git@host/owner/name`.
+ORIGIN_URL = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?$", re.IGNORECASE)
 # git options that take a value as the next token, before the subcommand.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 
@@ -155,6 +157,32 @@ def sweep_problem(reference):
     return None
 
 
+def remote_identity(repo):
+    """The normalised origin of a checkout as host/owner/name, or None when it has none."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "remote", "get-url", "origin"],
+            capture_output=True, text=True, timeout=GH_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    match = ORIGIN_URL.search(result.stdout.strip())
+    if not match:
+        return None
+    host, path = match.groups()
+    return f"{host.lower()}/{path.lower()}"
+
+
+def same_repo(checkout, home):
+    """True for the same checkout, or another clone whose origin names the same repo."""
+    if checkout == home:
+        return True
+    identity = remote_identity(checkout)
+    return identity is not None and identity == remote_identity(home)
+
+
 def strip_assignments(tokens):
     while tokens and re.match(r"^[A-Za-z_]\w*=", tokens[0]):
         tokens = tokens[1:]
@@ -180,7 +208,7 @@ def violation(command, project_dir, cwd):
             continue
         subcommand, run_in = target
         repo = POLICY.main_repo_of(POLICY.resolve(run_in, "/"))
-        if repo is None or repo == home or POLICY.is_exempt(repo):
+        if repo is None or same_repo(repo, home) or POLICY.is_exempt(repo):
             continue
         details = {"home": home.name, "subcommand": subcommand, "target": str(repo), "target_name": repo.name}
         if sweep is None:
