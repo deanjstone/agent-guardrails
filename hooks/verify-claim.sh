@@ -45,7 +45,9 @@
 #           VERIFY_CLAIM_TEST_TIMEOUT_SECS (3600) and fails. A refusal or a
 #           timeout is a failed claim, never a pass. A repo with CI on the SHA
 #           should be checked with `pushed` instead, which re-runs nothing.
-#   resolution  the issue is still open and has a Resolution comment: what a
+#   resolution  the issue is still open and has a Resolution comment that is
+#           current: it names the issue's newest PR or is newer than that PR's
+#           creation, so an earlier slot's Resolution never passes. What a
 #           slot worker checks before it reports, because only the orchestrator
 #           closes a slot issue. `merged` and `pushed` look
 #           at the PR or the SHA and never at the issue, so an open issue does
@@ -397,6 +399,19 @@ claim_resolution() {
   [ "$state" = "OPEN" ] || fail "resolution #${number}: state is ${state}, a worker leaves the issue open for the orchestrator"
   jq -e --arg re "$RESOLUTION_COMMENT" '[.comments[].body | test($re; "i")] | any' >/dev/null <<<"$view" \
     || fail "resolution #${number}: no Resolution comment on the issue"
+
+  # A Resolution from an earlier slot must not pass for this one. The issue's
+  # newest PR is the slot's PR; the newest Resolution must name it or be newer than it.
+  gh_read pr list "${REPO_ARGS[@]}" --search "Refs #${number}" --state all --json number,url,createdAt \
+    || read_fail "resolution #${number}: could not list the PRs that reference it${GH_REASON:+ ($GH_REASON)}"
+  latest_pr=$(jq -c 'if length == 0 then empty else max_by(.createdAt) end' <<<"${GH_OUT:-[]}")
+  if [ -n "$latest_pr" ]; then
+    stale=$(jq -r --arg re "$RESOLUTION_COMMENT" --argjson pr "$latest_pr" '
+      [.comments[] | select(.body | test($re; "i"))] | max_by(.createdAt) as $res
+      | if ($res.body | test("#\($pr.number)\\b") or contains($pr.url)) or ($res.createdAt >= $pr.createdAt)
+        then empty else "\($pr.number)" end' <<<"$view")
+    [ -z "$stale" ] || fail "resolution #${number}: the latest Resolution comment is older than PR #${stale} and does not name it"
+  fi
   pass "resolution #${number}: open, with a Resolution comment"
 }
 
