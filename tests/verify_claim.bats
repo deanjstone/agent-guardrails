@@ -699,7 +699,7 @@ add_python_suite() {
 }
 
 @test "resolution: a stale Resolution from an earlier slot does not pass" {
-  # The issue's Resolution was posted on 1 Jan, before PR #8 (opened 5 Jan) existed:
+  # The issue's Resolution was posted on 1 Jan, before PR 8 (opened 5 Jan) existed:
   # an earlier slot's comment, not this one's.
   printf '%s' '[{"number":8,"url":"https://github.com/o/r/pull/8","createdAt":"2026-01-05T10:00:00Z"}]' >"$STUB/pr-list"
   printf '%s' '{"number":5,"state":"OPEN","comments":[{"body":"## Resolution\nNot cleared.","createdAt":"2026-01-01T09:00:00Z"}]}' >"$STUB/issue-view"
