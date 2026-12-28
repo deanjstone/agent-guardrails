@@ -228,6 +228,49 @@ add_python_suite() {
   [[ "$output" != *"no checks reported"* ]]
 }
 
+@test "pr: a skipped check counts as green only when the caller names it" {
+  reset_stub
+  open_pr
+  ahead_by 1
+  checks '[{"name":"build","bucket":"pass"},{"name":"deploy","bucket":"skipping"}]'
+  run bash "$SCRIPT" pr 7
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deploy (skipping)"* ]]
+
+  VERIFY_CLAIM_PR_SKIP_OK=$'deploy\n' run bash "$SCRIPT" pr 7
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"2 check(s) passed"* ]]
+}
+
+@test "pr: a listed skip never covers a failed, cancelled or pending check" {
+  reset_stub
+  open_pr
+  ahead_by 1
+  checks '[{"name":"deploy","bucket":"fail"},{"name":"lint","bucket":"skipping"}]'
+  echo 1 >"$STUB/pr-checks.rc"
+  VERIFY_CLAIM_PR_SKIP_OK=$'deploy\nlint' run bash "$SCRIPT" pr 7
+  [ "$status" -ne 0 ]
+  [[ "$output" == "❌ pr #7: check(s) not green: deploy (fail)" ]]
+
+  reset_stub
+  open_pr
+  ahead_by 1
+  checks '[{"name":"build","bucket":"pass"},{"name":"deploy","bucket":"cancel"}]'
+  echo 1 >"$STUB/pr-checks.rc"
+  VERIFY_CLAIM_PR_SKIP_OK=deploy run bash "$SCRIPT" pr 7
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deploy (cancel)"* ]]
+
+  reset_stub
+  open_pr
+  ahead_by 1
+  checks '[{"name":"build","bucket":"pass"},{"name":"deploy","bucket":"pending"}]'
+  echo 8 >"$STUB/pr-checks.rc"
+  VERIFY_CLAIM_PR_SKIP_OK=deploy run bash "$SCRIPT" pr 7
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deploy (pending)"* ]]
+}
+
 @test "pr: fails when the branch has no commits ahead of its base" {
   open_pr
   ahead_by 0

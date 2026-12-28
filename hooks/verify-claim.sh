@@ -19,7 +19,9 @@
 #
 #   pr      the PR exists, its head has commits ahead of its base, and every
 #           check is in the pass bucket. A job skipped by fail-fast, a pending
-#           check, or no checks at all is not green.
+#           check, or no checks at all is not green. Opt-in:
+#           VERIFY_CLAIM_PR_SKIP_OK, check names one per line, lets a skipped
+#           check of exactly those names count as green; unset, every skip fails.
 #   merged  `gh pr view` reports MERGED with a merge time. Never git ancestry:
 #           a squash-merge is never an ancestor of the base.
 #   tests   runs the repo's own test gate in a throwaway worktree of the
@@ -213,7 +215,7 @@ unparseable() {
 }
 
 claim_pr() {
-  local target="$1" view number url head head_oid base slug ahead checks_json not_green total
+  local target="$1" view number url head head_oid base slug ahead checks_json skip_ok_json not_green total
   gh_read pr view "$target" "${REPO_ARGS[@]}" --json number,url,state,headRefName,headRefOid,baseRefName \
     || fail_or_read_fail "pr ${target}" "no pull request found" "could not read pull request"
   view="$GH_OUT"
@@ -241,7 +243,11 @@ claim_pr() {
     fi
     read_fail "pr #${number}: could not read checks${GH_REASON:+ ($GH_REASON)}"
   fi
-  not_green=$(jq -r '[.[] | select(.bucket != "pass") | "\(.name) (\(.bucket))"] | join(", ")' <<<"$checks_json")
+  # VERIFY_CLAIM_PR_SKIP_OK: check names (newline-separated) whose `skipping`
+  # bucket is by design. Only a skipped check named here is green; a failed,
+  # cancelled or pending check stays not green whatever the list says.
+  skip_ok_json=$(jq -Rsc 'split("\n") | map(select(. != ""))' <<<"${VERIFY_CLAIM_PR_SKIP_OK:-}")
+  not_green=$(jq -r --argjson ok "$skip_ok_json" '[.[] | select((.bucket == "pass") | not) | select((.bucket == "skipping" and (.name as $n | $ok | index($n))) | not) | "\(.name) (\(.bucket))"] | join(", ")' <<<"$checks_json")
   [ -z "$not_green" ] || fail "pr #${number}: check(s) not green: ${not_green}"
   total=$(jq 'length' <<<"$checks_json")
   pass "pr #${number}: ${ahead} commit(s) ahead of ${base}, ${total} check(s) passed"
