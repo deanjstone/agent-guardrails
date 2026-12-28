@@ -30,6 +30,7 @@ answer() { [ -f "$STUB/\$1" ] && cat "$STUB/\$1"; [ -f "$STUB/\$1.err" ] && cat 
 case "\$1 \$2" in
   "pr view") answer pr-view ;;
   "pr checks") answer pr-checks ;;
+  "pr list") answer pr-list ;;
   "issue view") answer issue-view ;;
   "api "*)
     case "\$2" in
@@ -119,6 +120,7 @@ checks() {
 reset_stub() {
   rm -f "$STUB"/pr-view "$STUB"/pr-view.err "$STUB"/pr-view.rc \
     "$STUB"/pr-checks "$STUB"/pr-checks.err "$STUB"/pr-checks.rc \
+    "$STUB"/pr-list "$STUB"/pr-list.err "$STUB"/pr-list.rc \
     "$STUB"/compare "$STUB"/compare.err "$STUB"/compare.rc \
     "$STUB"/runs "$STUB"/runs.err "$STUB"/runs.rc \
     "$STUB"/commit "$STUB"/commit.err "$STUB"/commit.rc \
@@ -694,6 +696,26 @@ add_python_suite() {
   run bash "$SCRIPT" resolution 5
   [ "$status" -eq 1 ]
   [[ "$output" == "❌ resolution 5: no issue found (GraphQL: Could not resolve to an issue or pull request with the number of 5.)" ]]
+}
+
+@test "resolution: a stale Resolution from an earlier slot does not pass" {
+  # The issue's Resolution was posted on 1 Jan, before PR #8 (opened 5 Jan) existed:
+  # an earlier slot's comment, not this one's.
+  printf '%s' '[{"number":8,"url":"https://github.com/o/r/pull/8","createdAt":"2026-01-05T10:00:00Z"}]' >"$STUB/pr-list"
+  printf '%s' '{"number":5,"state":"OPEN","comments":[{"body":"## Resolution\nNot cleared.","createdAt":"2026-01-01T09:00:00Z"}]}' >"$STUB/issue-view"
+  run bash "$SCRIPT" resolution 5
+  [ "$status" -eq 1 ]
+  [[ "$output" == "❌ resolution #5: the latest Resolution comment is older than PR #8 and does not name it" ]]
+
+  # A Resolution newer than the PR passes.
+  printf '%s' '{"number":5,"state":"OPEN","comments":[{"body":"## Resolution\nCleared in #8.","createdAt":"2026-01-06T09:00:00Z"}]}' >"$STUB/issue-view"
+  run bash "$SCRIPT" resolution 5
+  [ "$status" -eq 0 ]
+
+  # An older Resolution that names the PR passes too.
+  printf '%s' '{"number":5,"state":"OPEN","comments":[{"body":"## Resolution\nPR #8 is the fix.","createdAt":"2026-01-02T09:00:00Z"}]}' >"$STUB/issue-view"
+  run bash "$SCRIPT" resolution 5
+  [ "$status" -eq 0 ]
 }
 
 @test "resolution: a refused gh read exits 3 with the first stderr line" {
