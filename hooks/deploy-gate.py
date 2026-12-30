@@ -78,8 +78,8 @@ ASK_HINT = (
     "production now."
 )
 DENY_HINT = (
-    "Deploys run only from a thread in default permission mode. Switch this "
-    "T3 thread to approval-required (or use a terminal session) and run it again."
+    "Deploys run only from a thread in Supervised mode. Switch this "
+    "T3 thread to Supervised (or use a terminal session) and run it again."
 )
 
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}

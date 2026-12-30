@@ -309,7 +309,7 @@ def check_removal(name, args, cwd, asks, can_ask):
         if not can_ask:
             raise Blocked(
                 f"{what} — {primary} is a deploy copy, and bypassPermissions mode cannot prompt "
-                f"the owner to approve a delete there. Run it from a session in default permission mode."
+                f"the owner to approve a delete there. Run it from a session in Supervised mode."
             )
         asking = True
     if asking:

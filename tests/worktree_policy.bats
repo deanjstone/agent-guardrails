@@ -411,6 +411,8 @@ make_removal_fixtures() {
   guard_bash_mode bypassPermissions "/tmp" "rm $PRIMARY/stray.txt"
   [ "$status" -eq 2 ]
   [[ "$output" == *"bypassPermissions"* ]]
+  [[ "$output" == *"Supervised"* ]]
+  [[ "$output" != *"default permission mode"* ]]
 }
 
 @test "guard: shell writes to /tmp, sed -n and copying out of a primary are allowed" {
