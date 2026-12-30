@@ -68,7 +68,11 @@ passed() {
 @test "a promotion push is denied in bypassPermissions (T3 full-access), every non-default mode and a missing mode" {
   gate_bash "git push origin 1a2b3c4:deploy" bypassPermissions
   denied
-  [[ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "$output")" == *"approval-required"* ]]
+  local reason
+  reason="$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "$output")"
+  [[ "$reason" == *"Supervised"* ]]
+  [[ "$reason" != *"approval-required"* ]]
+  [[ "$reason" != *"default permission mode"* ]]
   for mode in auto acceptEdits plan dontAsk someFutureMode "" none; do
     gate_bash "git push origin 1a2b3c4:deploy" "$mode"
     denied || { echo "case: mode '$mode'" >&2; return 1; }
