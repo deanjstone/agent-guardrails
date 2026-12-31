@@ -238,6 +238,43 @@ EOF'; do
   asked
 }
 
+@test "a GET of the deploy ref passes in every read shape" {
+  local cmd
+  for cmd in \
+    "gh api repos/acme/gadget/git/ref/heads/deploy --jq .object.sha" \
+    "gh api -X GET repos/acme/gadget/git/ref/heads/deploy" \
+    "gh api --method GET repos/acme/gadget/git/ref/heads/deploy" \
+    "gh api -XGET repos/acme/gadget/git/ref/heads/deploy" \
+    "sha=\$(gh api repos/acme/gadget/git/ref/heads/deploy --jq .object.sha)" \
+    "bash -c 'gh api repos/acme/gadget/git/ref/heads/deploy --jq .object.sha'" \
+    $'for i in 1 2; do\n  gh api repos/acme/gadget/git/ref/heads/deploy --jq .object.sha\ndone' \
+    $'gh api repos/acme/gadget/actions/runs?branch=deploy\ngh api repos/acme/gadget/git/ref/heads/deploy'; do
+    gate_bash "$cmd" bypassPermissions
+    passed || { echo "gated: $cmd"; return 1; }
+  done
+}
+
+@test "a write to the deploy ref is still refused in every write shape" {
+  local cmd
+  for cmd in \
+    "gh api -X PATCH repos/acme/gadget/git/refs/heads/deploy" \
+    "gh api -XPATCH repos/acme/gadget/git/refs/heads/deploy" \
+    "gh api --method=DELETE repos/acme/gadget/git/refs/heads/deploy" \
+    "gh api --method PUT repos/acme/gadget/git/refs/heads/deploy" \
+    "gh api repos/acme/gadget/git/refs/heads/deploy -f sha=abc" \
+    "gh api repos/acme/gadget/git/refs/heads/deploy -fsha=abc" \
+    "gh api repos/acme/gadget/git/refs/heads/deploy -F sha=abc" \
+    "gh api repos/acme/gadget/git/refs/heads/deploy --field sha=abc" \
+    "gh api repos/acme/gadget/git/refs/heads/deploy --raw-field sha=abc" \
+    "gh api repos/acme/gadget/git/refs/heads/deploy --input body.json" \
+    "gh api -X GET repos/acme/gadget/git/refs/heads/deploy -f sha=abc" \
+    "bash -c 'gh api -X POST repos/acme/gadget/git/refs/heads/deploy'" \
+    "M=PATCH; gh api -X \"\$M\" repos/acme/gadget/git/refs/heads/deploy"; do
+    gate_bash "$cmd" bypassPermissions
+    denied || { echo "not denied: $cmd"; return 1; }
+  done
+}
+
 @test "a deploy-workflow dispatch is gated" {
   gate_bash "gh workflow run deploy-reader-api.yml --ref deploy -R acme/gadget"
   asked

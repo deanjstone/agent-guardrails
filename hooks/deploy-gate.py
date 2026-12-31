@@ -316,10 +316,45 @@ def check_git(argv, cwd):
             )
 
 
+GH_API_METHOD_FLAGS = {"-X", "--method"}
+GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+GH_API_READ_METHODS = {"GET", "HEAD"}
+
+
+def gh_api_is_write(args):
+    """Whether a `gh api` argv writes, judged by its effective method and body flags.
+
+    A call with no body flag and a GET or HEAD method is a read. A method or
+    body flag that cannot be read (a variable, a substitution) counts as a write.
+    """
+    method = None
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word in GH_API_METHOD_FLAGS:
+            method = args[index + 1] if index + 1 < len(args) else ""
+            index += 2
+            continue
+        if word.startswith("--method="):
+            method = word.split("=", 1)[1]
+        elif word.startswith("-X") and len(word) > 2:
+            method = word[2:]
+        elif word in GH_API_BODY_FLAGS or word.startswith(("--field=", "--raw-field=", "--input=")):
+            return True
+        elif word.startswith(("-f", "-F")) and not word.startswith("--"):
+            return True
+        index += 1
+    if method is None:
+        return False
+    if is_dynamic(method):
+        return True
+    return method.upper() not in GH_API_READ_METHODS
+
+
 def check_gh(argv):
     args = argv[1:]
     if args[:1] == ["api"]:
-        if any(DEPLOY_REF.search(word) for word in args[1:]):
+        if any(DEPLOY_REF.search(word) for word in args[1:]) and gh_api_is_write(args[1:]):
             raise Deploy(f"a GitHub API write to refs/heads/{DEPLOY_BRANCH}")
         return
     if args[:2] == ["workflow", "run"] and any(DEPLOY_WORKFLOW.search(word) for word in args[2:]):
