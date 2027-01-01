@@ -439,3 +439,27 @@ approved_thread_id() {
   put docs/link.md "open file:///%2Fhome%2Fexample%2Frepos"
   [ -z "$(rules)" ] || { rules; return 1; }
 }
+
+@test "a placeholder account followed by sentence punctuation is not a finding" {
+  put docs/setup.md "files live in /home/user."
+  put .claude/projects/session.md "project dir -home-your-user-repos-app"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
+
+@test "a made-up account followed by sentence punctuation is a finding" {
+  local acct=sample
+  put docs/setup.md "files live in /home/${acct}."
+  [ "$(rules)" = "home-path-slash" ] || { rules; return 1; }
+}
+
+@test "an underscore-encoded home path at the end of a line is a finding" {
+  local acct=sample
+  put logs/trace.txt "cache key _home_${acct}"
+  [ "$(rules)" = "home-path-underscore" ] || { rules; return 1; }
+}
+
+@test "a path segment named home or Users inside a project path is not a finding" {
+  put src/components/home/Header.tsx "import Header from 'src/components/home/Header'"
+  put docs/site.md "see https://site.test/home/settings and site/Users/guide"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
