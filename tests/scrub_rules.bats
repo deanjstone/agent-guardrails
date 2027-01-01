@@ -398,3 +398,44 @@ approved_thread_id() {
   put .claude/mcp-memory/context-reconcile-state.json "{\"memories\": {\"api-token-rotation.md\": \"$(hex 63)g\"}}"
   [ -n "$(rules)" ]
 }
+
+# ---- home-directory paths: one rule per spelling. Each account name is built at run time
+# (acct=sample is a made-up name), so this file holds no literal home path.
+
+@test "a slash-separated home-directory path with a made-up account is a finding" {
+  local acct=sample
+  put docs/setup.md "config lives at /home/${acct}/repos/app/config.toml"
+  put docs/mac.md "or /Users/${acct}/Library/app.plist"
+  [ "$(rules)" = "home-path-slash" ] || { rules; return 1; }
+}
+
+@test "an underscore-encoded home-directory path with a made-up account is a finding" {
+  local acct=sample
+  put logs/trace.txt "cache key _home_${acct}_repos_app"
+  [ "$(rules)" = "home-path-underscore" ] || { rules; return 1; }
+}
+
+@test "a dash-encoded home-directory path with a made-up account is a finding" {
+  local acct=sample
+  put .claude/projects/session.md "project dir -home-${acct}-repos-app"
+  [ "$(rules)" = "home-path-dash" ] || { rules; return 1; }
+}
+
+@test "a URL-encoded home-directory path with a made-up account is a finding" {
+  local acct=sample
+  put docs/link.md "open file:///%2Fhome%2F${acct}%2Frepos"
+  # gitleaks decodes the URL-encoded value before the slash rule runs, so the slash rule also
+  # reports it. The URL rule must be among the findings.
+  rules | grep -qx home-path-url || { rules; return 1; }
+}
+
+@test "home-directory paths with a placeholder account are not findings" {
+  local acct=user
+  put docs/setup.md "config at /home/${acct}/repos/app and /home/<user>/x"
+  put docs/mac.md "or /Users/you/Library/app.plist"
+  put docs/ci.md "runner work dir /home/runner/work/app"
+  put logs/trace.txt "cache key _home_${acct}_repos_app"
+  put .claude/projects/session.md "project dir -home-example-repos-app"
+  put docs/link.md "open file:///%2Fhome%2Fexample%2Frepos"
+  [ -z "$(rules)" ] || { rules; return 1; }
+}
