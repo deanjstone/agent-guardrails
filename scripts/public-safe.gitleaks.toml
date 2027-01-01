@@ -182,7 +182,7 @@ regex = '''\\\\[A-Za-z][A-Za-z0-9-]{1,30}\\|(?:^|[^.A-Za-z0-9_-])[a-z][a-z0-9-]{
 [[rules]]
 id = "home-path-slash"
 description = "An absolute home-directory path with slash separators (/home/<account>/, /Users/<account>/)"
-regex = '''/(?:home|Users)/([A-Za-z0-9._-]+)'''
+regex = '''(?:^|[\s"'`(<=]|file:/*)/(?:home|Users)/([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)'''
 secretGroup = 1
 keywords = ["/home/", "/users/"]
 
@@ -194,7 +194,7 @@ regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$'''
 [[rules]]
 id = "home-path-underscore"
 description = "A home-directory path encoded with underscores (_home_<account>_)"
-regex = '''_(?:home|Users)_([A-Za-z0-9.-]+)_'''
+regex = '''(?:^|[^A-Za-z0-9])_(?:home|Users)_([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)(?:[^A-Za-z0-9]|$)'''
 secretGroup = 1
 keywords = ["_home_", "_users_"]
 
@@ -206,19 +206,19 @@ regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$'''
 [[rules]]
 id = "home-path-dash"
 description = "A home-directory path encoded with dashes (-home-<account>-, as in a Claude Code project folder)"
-regex = '''(?:^|[^A-Za-z0-9-])-(?:home|Users)-([A-Za-z0-9.]+)(?:-|[^A-Za-z0-9.]|$)'''
+regex = '''(?:^|[^A-Za-z0-9-])-(?:home|Users)-([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)(?:-|[^A-Za-z0-9.]|$)'''
 secretGroup = 1
 keywords = ["-home-", "-users-"]
 
 [[rules.allowlists]]
-description = "A placeholder or CI-runner account name"
+description = "A placeholder or CI-runner account name. Dash-encoding cannot tell an account from the first word of a hyphenated one, so your (from your-user) is allowed here"
 regexTarget = "secret"
-regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$''']
+regexes = ['''^(?:user|username|USER|you|your|your-?user(?:name)?|example|runner)$''']
 
 [[rules]]
 id = "home-path-url"
 description = "A home-directory path URL-encoded (%2Fhome%2F<account>)"
-regex = '''(?i)%2F(?:home|Users)%2F([A-Za-z0-9._-]+)'''
+regex = '''(?i)%2F(?:home|Users)%2F([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)'''
 secretGroup = 1
 keywords = ["%2f"]
 
