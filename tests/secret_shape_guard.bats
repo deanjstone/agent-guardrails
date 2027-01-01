@@ -164,7 +164,7 @@ PY"
   expect_each blocked \
     "cat ~/.bws_token" \
     "head -1 \"\$HOME/.bw_master\"" \
-    "tail -n 1 /home/me/.bws_token"
+    "tail -n 1 /home/user/.bws_token"
 }
 
 @test "a bare private-value.sh call that prints its value is blocked, a captured one is allowed" {
