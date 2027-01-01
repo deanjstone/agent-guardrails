@@ -175,6 +175,58 @@ id = "machine-name"
 description = "A machine name in a UNC path (two backslashes, a host, a backslash) or a local mDNS name (host.local)"
 regex = '''\\\\[A-Za-z][A-Za-z0-9-]{1,30}\\|(?:^|[^.A-Za-z0-9_-])[a-z][a-z0-9-]{1,30}\.local(?:[^.A-Za-z0-9_-]|$)'''
 
+# Home-directory paths, one rule per spelling. secretGroup is the account name, so the
+# allowlist tests the name alone: a placeholder account is fine, any other name is a finding.
+# runner is the GitHub Actions runner account (/home/runner/work), not a person.
+
+[[rules]]
+id = "home-path-slash"
+description = "An absolute home-directory path with slash separators (/home/<account>/, /Users/<account>/)"
+regex = '''/(?:home|Users)/([A-Za-z0-9._-]+)'''
+secretGroup = 1
+keywords = ["/home/", "/users/"]
+
+[[rules.allowlists]]
+description = "A placeholder or CI-runner account name"
+regexTarget = "secret"
+regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$''']
+
+[[rules]]
+id = "home-path-underscore"
+description = "A home-directory path encoded with underscores (_home_<account>_)"
+regex = '''_(?:home|Users)_([A-Za-z0-9.-]+)_'''
+secretGroup = 1
+keywords = ["_home_", "_users_"]
+
+[[rules.allowlists]]
+description = "A placeholder or CI-runner account name"
+regexTarget = "secret"
+regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$''']
+
+[[rules]]
+id = "home-path-dash"
+description = "A home-directory path encoded with dashes (-home-<account>-, as in a Claude Code project folder)"
+regex = '''(?:^|[^A-Za-z0-9-])-(?:home|Users)-([A-Za-z0-9.]+)(?:-|[^A-Za-z0-9.]|$)'''
+secretGroup = 1
+keywords = ["-home-", "-users-"]
+
+[[rules.allowlists]]
+description = "A placeholder or CI-runner account name"
+regexTarget = "secret"
+regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$''']
+
+[[rules]]
+id = "home-path-url"
+description = "A home-directory path URL-encoded (%2Fhome%2F<account>)"
+regex = '''(?i)%2F(?:home|Users)%2F([A-Za-z0-9._-]+)'''
+secretGroup = 1
+keywords = ["%2f"]
+
+[[rules.allowlists]]
+description = "A placeholder or CI-runner account name"
+regexTarget = "secret"
+regexes = ['''^(?:user|username|USER|you|your-?user(?:name)?|example|runner)$''']
+
 [[rules]]
 id = "household-tariff"
 description = "A household tariff named with its supplier or retailer, on a line that also carries a number (the value)"
